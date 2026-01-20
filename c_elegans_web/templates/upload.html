@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="page">
+  <div class="card">
+    <h1>C. elegans ROI Quant</h1>
+    <p class="muted">폴더를 선택하면 자동으로 다음 단계로 넘어가요 (Chrome 권장).</p>
+
+    <form id="f" action="/upload" method="post" enctype="multipart/form-data">
+      <label class="label">Select folder</label>
+      <input id="inp" type="file" name="files" webkitdirectory directory multiple>
+      <button id="btn" class="btn" type="submit">Upload</button>
+    </form>
+
+    <p class="hint">※ Safari는 폴더 업로드가 불안정할 수 있어요.</p>
+  </div>
+  </div>
+
+<script>
+  const inp = document.getElementById("inp");
+  const f = document.getElementById("f");
+  const btn = document.getElementById("btn");
+
+  inp.addEventListener("change", () => {
+    if (inp.files && inp.files.length > 0) {
+      btn.disabled = true;
+      btn.innerText = "Uploading...";
+      f.submit();
+    }
+  });
+</script>
+</body>
+</html>

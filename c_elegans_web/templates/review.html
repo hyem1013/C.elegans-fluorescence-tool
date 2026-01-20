@@ -1,0 +1,178 @@
+<!-- c_elegans_web/templates/review.html -->
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link rel="stylesheet" href="/static/style.css" />
+  <title>Step 2 - Grouping review</title>
+</head>
+<body>
+  <div class="page">
+    <div class="card">
+      <div class="header-row">
+        <div>
+          <h1 class="title">Step 2) Grouping review</h1>
+          <p class="subtitle">폴더/파일명 기반으로 그룹을 자동 인식했어요. 필요하면 아래에서 수정할 수 있어요.</p>
+        </div>
+        <div class="right-muted">
+          Run ID: <span class="mono">{{ run_id }}</span>
+        </div>
+      </div>
+
+      {% if ambiguous_groups|length > 0 %}
+      <div class="notice">
+        <div class="notice-title">확인이 필요한 항목이 있어요</div>
+        <div class="notice-body">
+          이름만으로 그룹을 확정하기 어려운 파일이 포함되어 있어요.
+          아래 표에서 그룹명을 직접 수정하거나 <b>Bulk Apply</b>로 한 번에 적용할 수 있어요.
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-title">Group counts</div>
+          <div class="chips">
+            {% for g, n in counts.items() %}
+              <div class="chip">
+                <span class="chip-name">{{ g }}</span>
+                <span class="chip-count">{{ n }}</span>
+              </div>
+            {% endfor %}
+          </div>
+          <div class="small-note">
+            * Control 과 E.V 는 구분돼요. (합치지 않음)
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">Inference settings</div>
+
+          <form class="form" action="/review/{{ run_id }}/apply" method="post">
+            <div class="settings-row">
+              <div class="field">
+                <label class="field-label">thresh</label>
+                <input class="input" name="thresh" value="{{ settings.thresh }}">
+              </div>
+              <div class="field">
+                <label class="field-label">tile</label>
+                <input class="input" name="tile" value="{{ settings.tile }}">
+              </div>
+              <div class="field">
+                <label class="field-label">overlap</label>
+                <input class="input" name="overlap" value="{{ settings.overlap }}">
+              </div>
+              <div class="field">
+                <label class="field-label">halo_kernel</label>
+                <input class="input" name="halo_kernel" value="{{ settings.halo_kernel }}">
+              </div>
+            </div>
+            <input type="hidden" name="model_ckpt" value="{{ settings.model_ckpt }}">
+
+            <div class="small-note">
+              * thresh: 마스크 확정 기준(기본 0.5). ↑ 올리면 보수적으로 ROI가 작아질 수 있음<br/>
+              * tile: 이미지를 나눠서 추론하는 블록 크기(기본 512)<br/>
+              * overlap: 블록 겹침(기본 64). 경계 아티팩트 감소에 도움<br/>
+              * halo_kernel: ROI 주변을 배경 후보에서 제외(기본 31). BG가 ROI에 붙는 걸 방지
+            </div>
+
+            <div class="baseline-row">
+              <label class="field-label">Baseline</label>
+              <select class="select" name="baseline">
+                <option value="auto" {% if settings.baseline == "auto" %}selected{% endif %}>auto</option>
+                <option value="Control" {% if settings.baseline == "Control" %}selected{% endif %}>Control</option>
+                <option value="E.V" {% if settings.baseline == "E.V" %}selected{% endif %}>E.V</option>
+                <option value="6-OHDA" {% if settings.baseline == "6-OHDA" %}selected{% endif %}>6-OHDA</option>
+              </select>
+              <span class="small-note inline">
+                auto = 6-OHDA 있으면 6-OHDA, 없으면 Control, 없으면 첫 그룹
+              </span>
+            </div>
+
+            <div class="bulk-card">
+              <div class="bulk-title">Bulk Apply (한 번에 수정)</div>
+              <div class="bulk-row">
+                <input class="input" name="bulk_find" placeholder="Find (예: E.V / daf-16 / levo / Xan)">
+                <select class="select" name="bulk_set_select" id="bulkSetSelect">
+                  <option value="">Set group</option>
+                  <option>Control</option>
+                  <option>6-OHDA</option>
+                  <option>Levodopa</option>
+                  <option>Treatment</option>
+                  <option>E.V</option>
+                  <option>E.V(6)</option>
+                  <option>E.V(L)</option>
+                  <option>E.V(Treat)</option>
+                  <option>daf-16</option>
+                  <option>daf-16(6)</option>
+                  <option>daf-16(L)</option>
+                  <option>daf-16(Treat)</option>
+                  <option>Other</option>
+                </select>
+                <input class="input" name="bulk_set_other" id="bulkSetOther" placeholder="Other group name" style="display:none;">
+                <button class="btn-secondary" type="submit">Apply</button>
+              </div>
+              {% if bulk.error %}
+              <div class="small-note" style="color:#b91c1c;">{{ bulk.error }}</div>
+              {% endif %}
+              <div class="small-note">
+                예: Find=E.V → Set=E.V(6) 처럼 “한 번에” 교체 가능
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th class="col-num">#</th>
+                    <th>filename</th>
+                    <th>token</th>
+                    <th>group(수정)</th>
+                    <th class="col-amb">ambiguous</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for r in rows %}
+                  <tr>
+                    <td class="col-num">{{ loop.index }}</td>
+                    <td class="mono">{{ r.filename }}</td>
+                    <td class="mono">{{ r.token }}</td>
+                    <td>
+                      <input class="input input-inline" name="group__{{ loop.index0 }}" value="{{ r.group }}">
+                    </td>
+                    <td class="col-amb">
+                      <span class="badge {% if r.ambiguous == 'YES' %}badge-warn{% else %}badge-ok{% endif %}">
+                        {{ r.ambiguous }}
+                      </span>
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="actions">
+              <button class="btn-primary" type="submit" name="action" value="save">Save changes</button>
+              <button class="btn-secondary" type="submit" formaction="/run/{{ run_id }}/analyze">Run analysis</button>
+              <a class="btn-ghost" href="/">Upload another folder</a>
+            </div>
+
+          </form>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+<script>
+  const sel = document.getElementById("bulkSetSelect");
+  const other = document.getElementById("bulkSetOther");
+  if (sel && other) {
+    sel.addEventListener("change", () => {
+      other.style.display = (sel.value === "Other") ? "block" : "none";
+    });
+  }
+</script>
+</body>
+</html>

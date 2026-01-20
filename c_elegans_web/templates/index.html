@@ -1,0 +1,45 @@
+<!-- c_elegans_web/templates/index.html -->
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link rel="stylesheet" href="/static/style.css" />
+  <title>C. elegans ROI Quant</title>
+</head>
+<body>
+  <div class="page">
+    <div class="card">
+      <h1 class="title">C. elegans ROI Quant</h1>
+      <p class="subtitle">Automated quantification of dopaminergic neuron fluorescence</p>
+
+      <form class="form" action="/upload" method="post" enctype="multipart/form-data">
+        <label class="label">Select folder</label>
+
+        <div class="file-row">
+          <input id="folderInput" class="file-input" type="file" name="files" webkitdirectory directory multiple>
+          <button id="uploadBtn" class="btn-primary" type="submit">Upload</button>
+        </div>
+
+        <p id="selectedInfo" class="helper muted">선택된 폴더 없음</p>
+        <p class="helper muted">Chrome 권장</p>
+      </form>
+    </div>
+  </div>
+
+  <script>
+    const input = document.getElementById("folderInput");
+    const info = document.getElementById("selectedInfo");
+
+    input.addEventListener("change", () => {
+      if (!input.files || input.files.length === 0) {
+        info.textContent = "선택된 폴더 없음";
+        return;
+      }
+      const firstPath = input.files[0].webkitRelativePath || input.files[0].name;
+      const topFolder = (firstPath.includes("/")) ? firstPath.split("/")[0] : "(folder)";
+      info.textContent = `선택됨: ${topFolder} (${input.files.length} files)`;
+    });
+  </script>
+</body>
+</html>

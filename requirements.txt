@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+python-multipart
+jinja2
+numpy
+pandas
+opencv-python
+openpyxl
+matplotlib
+torch
+scipy

@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="/static/style.css">
+  <title>Result</title>
+</head>
+<body>
+  <div class="page">
+    <div class="card">
+      <h2>Analysis complete</h2>
+      <p class="muted">Run ID: <b>{{ run_id }}</b> · {{ analyzed_at }}</p>
+
+      <div class="actions">
+        <a class="btn" href="/download/{{ run_id }}/excel">Download Excel</a>
+        <a class="btn2" href="/download/{{ run_id }}/qc">Download QC</a>
+        <a class="btn3" href="/">New analysis</a>
+      </div>
+
+      <div id="progressBox" class="box" style="display:none;">
+        <div class="barWrap"><div id="bar" class="bar" style="width:0%"></div></div>
+        <p class="small"><b id="pct">0%</b> · <span id="cur">waiting...</span></p>
+        <p class="small">Elapsed: <span id="elapsed">0s</span></p>
+      </div>
+
+      <div class="grid-2" style="margin-top:14px;">
+        <div class="panel">
+          <div class="panel-title">Summary</div>
+          <div class="table-wrap" style="max-height:280px;">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>group</th>
+                  <th>count</th>
+                  <th>mean</th>
+                  <th>std</th>
+                  <th>median</th>
+                  <th>iqr</th>
+                  <th>min</th>
+                  <th>max</th>
+                  <th>sem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for r in summary_rows %}
+                <tr>
+                  <td class="mono">{{ r.group }}</td>
+                  <td>{{ r.count }}</td>
+                  <td>{{ r.mean }}</td>
+                  <td>{{ r.std }}</td>
+                  <td>{{ r.median }}</td>
+                  <td>{{ r.iqr }}</td>
+                  <td>{{ r.min }}</td>
+                  <td>{{ r.max }}</td>
+                  <td>{{ r.sem }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title">Stats</div>
+          <div class="table-wrap" style="max-height:280px;">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>comparison</th>
+                  <th>t</th>
+                  <th>df</th>
+                  <th>p_value</th>
+                  <th>star</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for r in stats_rows %}
+                <tr>
+                  <td class="mono">{{ r.comparison }}</td>
+                  <td>{{ r.t }}</td>
+                  <td>{{ r.df }}</td>
+                  <td>{{ r.p_value }}</td>
+                  <td>{{ r.star }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel" style="margin-top:14px;">
+        <div class="panel-title">Plots</div>
+        <div class="grid-2">
+          {% for p in plot_urls[:3] %}
+          <div class="card">
+            <img src="{{ p }}" alt="plot" style="width:100%; height:auto;">
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const hasResults = {{ 'true' if summary_rows|length > 0 else 'false' }};
+    const progressBox = document.getElementById("progressBox");
+    const pct = document.getElementById("pct");
+    const bar = document.getElementById("bar");
+    const cur = document.getElementById("cur");
+    const elapsed = document.getElementById("elapsed");
+    function fmtSec(s){
+      const sec = Math.max(0, Math.floor(s || 0));
+      const m = Math.floor(sec / 60);
+      const r = sec % 60;
+      return m > 0 ? `${m}m ${r}s` : `${r}s`;
+    }
+    async function poll(){
+      const r = await fetch(`/status/{{ run_id }}`);
+      const d = await r.json();
+      if(!d.ok) return;
+      if(d.status === "running"){
+        progressBox.style.display = "block";
+        const p = Math.round((d.progress || 0) * 100);
+        bar.style.width = p + "%";
+        pct.innerText = p + "%";
+        cur.innerText = d.current || "";
+        elapsed.innerText = fmtSec(d.elapsed_sec);
+      }
+      if(d.status === "done" && !hasResults){
+        window.location.reload();
+        return;
+      }
+      if(d.status === "error" || d.status === "canceled"){
+        progressBox.style.display = "block";
+        cur.innerText = d.current || d.status;
+      }
+      setTimeout(poll, 600);
+    }
+    poll();
+  </script>
+</body>
+</html>
