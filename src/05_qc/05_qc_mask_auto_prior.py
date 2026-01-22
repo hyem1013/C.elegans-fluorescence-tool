@@ -5,9 +5,8 @@ from PIL import Image
 
 import cv2  # opencv-python
 
-# =========================
-# 설정
-# =========================
+#### Module 1: 설정
+# 입력/출력 경로
 PROJECT_ROOT = Path(".")  # c.elegans 루트에서 실행 가정
 
 CTRL_DIR = PROJECT_ROOT / "datasets" / "labeled_images" / "ctrl"
@@ -21,9 +20,8 @@ OUT_CROP_DIR = OUT_DIR / "crops"
 LIMIT_N = 50
 IMG_SIZE = 512  # 필요시 리사이즈
 
-# -------------------------
-# 튜닝 파라미터
-# -------------------------
+#### Module 2: 튜닝 파라미터
+# ROI 추출 하이퍼파라미터
 USE_OTSU = True
 FG_MIN_THR = 0.08        # Otsu가 너무 낮으면 이 값으로 클램프 (0~1)
 
@@ -40,9 +38,8 @@ PAD_ALONG = 8
 PAD_ACROSS = 10
 MAX_HALF_WIDTH = 90
 
-# =========================
-# 유틸
-# =========================
+#### Module 3: 유틸
+# 로드/저장 및 기초 연산
 def imread_rgb(path: Path, size=512):
     img = Image.open(path).convert("RGB")
     if size is not None:
@@ -115,9 +112,8 @@ def overlay_roi(rgb, roi_mask01, rect_pts=None):
 
     return out.astype(np.uint8)
 
-# =========================
-# 핵심: neurite ROI 만들기
-# =========================
+#### Module 4: ROI 추출
+# prior 기반 neurite ROI 생성
 def make_neurite_roi(rgb):
     H, W = rgb.shape[:2]
 
@@ -243,9 +239,8 @@ def make_neurite_roi(rgb):
     roi_mask, rect_pts = fill_rotated_rect_mask(H, W, center, v, along_min, along_max, half_width)
     return roi_mask, soma_seed, neur_best, rect_pts
 
-# =========================
-# 실행 루프
-# =========================
+#### Module 5: 실행 루프
+# 그룹별 ROI 생성
 def run_group(group_name: str, group_dir: Path, limit=50):
     img_list = []
     for ext in ("*.jpg", "*.jpeg", "*.png", "*.tif", "*.tiff"):
@@ -281,6 +276,8 @@ def run_group(group_name: str, group_dir: Path, limit=50):
 
         print(f"[{group_name}] {i:02d} {img_path.name} ROI_area={int(roi_mask.sum())}")
 
+#### Module 6: 메인 실행
+# ctrl/ohda 처리
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     print("CTRL_DIR:", CTRL_DIR, CTRL_DIR.exists())
@@ -296,4 +293,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

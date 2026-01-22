@@ -2,9 +2,8 @@ import re
 from pathlib import Path
 import pandas as pd
 
-# =========================
-# CONFIG (필요하면 여기만 수정)
-# =========================
+#### Module 1: 입력 설정
+# 경로와 확장자 설정
 BASE = Path("/Users/admin/c.elegans")  # 너 로컬 기준
 IMG_DIR = BASE / "datasets/images"
 MSK_DIR = BASE / "datasets/add 6-ohda"
@@ -13,9 +12,8 @@ OUT_CSV = BASE / "outputs/pairs_add_ohda.csv"
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff"}
 MSK_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}  # 마스크는 png가 보통이지만 확장 가능
 
-# =========================
-# parsing helpers
-# =========================
+#### Module 2: 키 파싱
+# 파일명에서 (prefix, num) 추출
 def parse_image_key(name: str):
     """
     image examples:
@@ -65,6 +63,8 @@ def parse_mask_key(name: str):
 
     return None
 
+#### Module 3: 페어링/저장
+# 이미지-마스크 매칭 및 CSV 저장
 def main():
     IMG_DIR.exists() or (_ for _ in ()).throw(FileNotFoundError(f"IMG_DIR not found: {IMG_DIR}"))
     MSK_DIR.exists() or (_ for _ in ()).throw(FileNotFoundError(f"MSK_DIR not found: {MSK_DIR}"))

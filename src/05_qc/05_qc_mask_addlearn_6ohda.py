@@ -1,4 +1,3 @@
-# 추가학습 모델로 ctrl/6ohda 이미지 마스크를 생성한다.
 import os
 from pathlib import Path
 import numpy as np
@@ -8,9 +7,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-# -------------------------
-# 모델 정의 (필수)
-# -------------------------
+#### Module 1: 모델 정의
+# 추론용 U-Net
 def conv_block(in_ch, out_ch):
     return nn.Sequential(
         nn.Conv2d(in_ch, out_ch, 3, padding=1),
@@ -62,9 +60,8 @@ class UNet(nn.Module):
 
         return self.out(d1)
 
-# -------------------------
-# 설정
-# -------------------------
+#### Module 2: 설정
+# 입력/출력 경로
 PROJECT_ROOT = Path(".")  # c.elegans 폴더에서 실행 가정
 MODEL_PATH = Path("/Users/admin/c.elegans/outputs/2st test/outputs_unet/best_unet_ft_ohda.pt")
 
@@ -82,9 +79,8 @@ THRESH = 0.5
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-# -------------------------
-# 유틸
-# -------------------------
+#### Module 3: 유틸
+# 로드/저장 함수
 def load_image_as_tensor(img_path, size=512):
     # ✅ UNet in_ch=1이므로 반드시 1채널
     img = Image.open(img_path).convert("L")
@@ -113,9 +109,8 @@ def save_overlay(img_path: Path, mask01: np.ndarray, out_path: Path, alpha: floa
 def mask_pixel_stats(mask01: np.ndarray):
     return {"mask_area_px": int(mask01.sum())}
 
-# -------------------------
-# 모델 로드
-# -------------------------
+#### Module 4: 모델 로드
+# 체크포인트 로드
 def load_model(model_path):
     ckpt = torch.load(model_path, map_location="cpu")
 
@@ -128,9 +123,8 @@ def load_model(model_path):
     model.eval()
     return model
 
-# -------------------------
-# 추론
-# -------------------------
+#### Module 5: 추론
+# 이미지별 마스크 생성
 @torch.no_grad()
 def infer_one(model, img_tensor: torch.Tensor):
     model.eval()
@@ -166,6 +160,8 @@ def run_group(group_name: str, group_dir: Path, model, fname_fmt: str):
         stats = mask_pixel_stats(mask01)
         print(f"[{group_name}] {i:02d}  mask_area_px={stats['mask_area_px']}")
 
+#### Module 6: 메인 실행
+# 그룹별 추론 수행
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 

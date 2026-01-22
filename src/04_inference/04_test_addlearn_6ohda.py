@@ -1,4 +1,3 @@
-# src/06-2_finetune_unet_ohda.py
 import random
 from pathlib import Path
 
@@ -10,9 +9,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
 
-# =========================
-# CONFIG
-# =========================
+#### Module 1: 설정
+# 파인튜닝 입력/출력 경로
 BASE = Path("/Users/admin/c.elegans")
 
 PAIRS_CSV = BASE / "outputs/pairs_add_ohda.csv"
@@ -30,6 +28,8 @@ NUM_WORKERS = 0
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
+#### Module 2: 시드 고정
+# 재현성 확보
 def seed_everything(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -38,9 +38,8 @@ def seed_everything(seed=42):
 
 seed_everything(SEED)
 
-# =========================
-# Utils
-# =========================
+#### Module 3: 데이터 유틸
+# 이미지 로드와 정규화
 def read_gray(path):
     img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if img is None:
@@ -105,9 +104,8 @@ class PatchSegDataset(Dataset):
         y = torch.from_numpy(y).unsqueeze(0)
         return x, y
 
-# =========================
-# Model (same as before)
-# =========================
+#### Module 4: 모델 정의
+# 기본 U-Net 구조
 def conv_block(in_ch, out_ch):
     return nn.Sequential(
         nn.Conv2d(in_ch, out_ch, 3, padding=1),
@@ -159,9 +157,8 @@ class UNet(nn.Module):
 
         return self.out(d1)
 
-# =========================
-# Loss
-# =========================
+#### Module 5: 손실/학습 루프
+# BCE + Dice 조합
 def dice_loss(logits, targets, eps=1e-6):
     probs = torch.sigmoid(logits)
     num = 2*(probs*targets).sum(dim=(2,3)) + eps
@@ -194,9 +191,8 @@ def valid_one_epoch(model, loader):
         total += loss.item()
     return total / max(1, len(loader))
 
-# =========================
-# Main
-# =========================
+#### Module 6: 메인 실행
+# 파인튜닝 및 체크포인트 저장
 def main():
     if not PAIRS_CSV.exists():
         raise FileNotFoundError(f"pairs csv not found: {PAIRS_CSV}")

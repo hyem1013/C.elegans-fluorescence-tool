@@ -1,8 +1,9 @@
-# 라벨 파일명/폴더 토큰을 파싱해 조건 메타데이터를 만든다.
 import re
 from pathlib import Path
 import pandas as pd
 
+#### Module 1: 입력 경로/정규화
+# 파일명 토큰 파싱을 위한 기본 유틸
 BZ555_ROOT = Path("/Volumes/NO NAME/BZ555")
 
 def norm(s: str) -> str:
@@ -44,6 +45,8 @@ def split_rep(stem: str):
 
     return s, None
 
+#### Module 2: 경로 토큰 수집
+# 상위 폴더명에서 토큰 추출
 def rel_parent_tokens(image_path: str, experiment_id: int):
     try:
         p = Path(image_path)
@@ -57,7 +60,8 @@ def rel_parent_tokens(image_path: str, experiment_id: int):
     except Exception:
         return []
 
-# ---- tokens ----
+#### Module 3: 토큰 규칙
+# 약어/조건 토큰 정의
 RNAI_TOKENS = {"daf16", "daf-16", "daf", "d", "dc"}
 OHDA_TOKENS = {"ohda", "6ohda", "6-ohda", "o"}  # O=ohda 포함
 
@@ -68,7 +72,7 @@ X_TOKENS    = {"x"}
 F_TOKENS    = {"f"}
 H_TOKENS    = {"h"}
 
-# ✅ 진짜 "축약 코드"만 (ev, d, daf 같은 base 토큰은 넣지 말 것!)
+# ✅ 축약 코드만 유지
 COMPACT_SPECIAL = {
     "e6": ("control", "ohda", "none"),
     "el": ("control", "none", "levo"),
@@ -81,6 +85,8 @@ COMPACT_SPECIAL = {
     "dpg": ("rnai_daf16", "none", "pg"),
 }
 
+#### Module 4: 파싱/그룹 결정
+# 토큰에서 base/challenge/drug 결정
 def parse_tokens(tokens, stem_base_cond_hint: str | None):
     tset = set(tokens)
 
@@ -134,6 +140,8 @@ def decide_group(base, challenge, drug):
         return "treatment"
     return "control"
 
+#### Module 5: 메인 실행
+# inventory.csv를 라벨링해서 저장
 def main():
     in_path = Path("outputs/inventory.csv")
     if not in_path.exists():
@@ -209,4 +217,4 @@ def main():
 if __name__ == "__main__":
     main()
 
-# Label parsing was validated using rule-based sanity checks and manual inspection on a curated golden subset. All edge cases observed in raw data were explicitly encoded in the parser.   
+# Rule-based parser validated on a curated subset

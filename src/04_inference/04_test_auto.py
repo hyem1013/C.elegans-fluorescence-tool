@@ -1,4 +1,3 @@
-# 학습된 모델로 추론하고 정량 지표/ QC를 저장한다.
 import os
 import math
 import random
@@ -12,10 +11,8 @@ import cv2
 import torch
 import torch.nn as nn
 
-
-# =========================
-# CONFIG (필요시 여기만 수정)
-# =========================
+#### Module 1: 설정
+# 모델/데이터 경로와 추론 파라미터
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 # 1) 학습된 모델 가중치
@@ -47,9 +44,8 @@ HALO_KERNEL = 31        # ROI 주변 BG 제외(halo)용 dilation 커널 크기
 # 7) QC 점 표시 제한(너무 많으면 파일이 무거워짐)
 MAX_BG_POINTS_DRAW = 6000
 
-# =========================
-# Utils
-# =========================
+#### Module 2: 입출력 유틸
+# 이미지 로드 및 리스트
 def read_gray(path: str) -> np.ndarray:
     img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
     if img is None:
@@ -77,9 +73,8 @@ def intden_mask(img_gray: np.ndarray, mask01: np.ndarray) -> float:
 def intden_from_points(img_gray: np.ndarray, ys: np.ndarray, xs: np.ndarray) -> float:
     return float(img_gray[ys, xs].astype(np.float64).sum())
 
-# =========================
-# Worm mask (배경 후보 만들기)
-# =========================
+#### Module 3: 웜 마스크
+# 배경 후보 생성을 위한 웜 영역 추정
 def build_worm_mask(img_gray: np.ndarray) -> np.ndarray:
     """
     "웜이 있는 영역"을 대략적으로 잡는 마스크(0/1).
@@ -101,9 +96,8 @@ def build_worm_mask(img_gray: np.ndarray) -> np.ndarray:
     worm_mask01 = (th > 0).astype(np.uint8)
     return worm_mask01
 
-# =========================
-# BG sampling (ROI 면적만큼)
-# =========================
+#### Module 4: 배경 샘플링
+# ROI 면적에 맞춘 BG 선택
 def find_bg_box_minmean(
     img_gray: np.ndarray,
     bg_candidates_mask01: np.ndarray,
@@ -208,9 +202,8 @@ def pick_bg_pixels_same_area(
 
     return best_ys, best_xs, best_mean
 
-# =========================
-# QC overlay
-# =========================
+#### Module 5: QC 오버레이
+# ROI와 BG 표시
 def save_qc_overlay_points(
     img_gray: np.ndarray,
     neur_mask01: np.ndarray,
@@ -260,9 +253,8 @@ def save_qc_overlay_box(
 
     cv2.imwrite(out_path, vis)
 
-# =========================
-# Simple U-Net (훈련 코드와 동일)
-# =========================
+#### Module 6: U-Net 정의
+# 추론용 모델 구조
 def conv_block(in_ch, out_ch):
     return nn.Sequential(
         nn.Conv2d(in_ch, out_ch, 3, padding=1),
@@ -314,9 +306,8 @@ class UNet(nn.Module):
 
         return self.out(d1)
 
-# =========================
-# Tiled inference (full-res 유지)
-# =========================
+#### Module 7: 타일 추론
+# 원본 해상도 유지
 @torch.no_grad()
 def predict_full_mask(model: nn.Module, img_gray: np.ndarray, tile=512, overlap=64) -> Tuple[np.ndarray, np.ndarray]:
     model.eval()
@@ -352,9 +343,8 @@ def predict_full_mask(model: nn.Module, img_gray: np.ndarray, tile=512, overlap=
     pred = (out_prob >= THRESH).astype(np.uint8)
     return pred, out_prob
 
-# =========================
-# Welch t-test (scipy 없이)
-# =========================
+#### Module 8: 통계
+# scipy 없이 Welch t-test 근사
 def welch_ttest(a: np.ndarray, b: np.ndarray) -> Dict[str, float]:
     a = np.asarray(a, dtype=float)
     b = np.asarray(b, dtype=float)
@@ -378,9 +368,8 @@ def welch_ttest(a: np.ndarray, b: np.ndarray) -> Dict[str, float]:
     p_approx = 2.0 * (1.0 - 0.5 * (1.0 + erf(z / sqrt(2.0))))
     return {"t": float(t), "df": float(df), "p_approx": float(p_approx)}
 
-# =========================
-# Main pipeline
-# =========================
+#### Module 9: 정량 파이프라인
+# 단일 이미지 정량
 def quantify_one_image(model: nn.Module, img_path: str, group: str, idx_in_group: int) -> Dict:
     img_gray = read_gray(img_path)  # ✅ 원본에서 정량
 
@@ -448,6 +437,8 @@ def quantify_one_image(model: nn.Module, img_path: str, group: str, idx_in_group
         "remain_pct": remain_pct,
     }
 
+#### Module 10: 메인 실행
+# 전체 추론/저장
 def main():
     # 0) 모델 로드
     model = UNet().to(DEVICE)

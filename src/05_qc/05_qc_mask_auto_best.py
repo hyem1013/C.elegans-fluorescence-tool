@@ -1,4 +1,3 @@
-# 자동 마스크 예측 결과를 점검하는 QC 스크립트다.
 import os, re, math, random
 from pathlib import Path
 
@@ -10,9 +9,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
 
-# =========================
-# Config
-# =========================
+#### Module 1: 설정
+# 학습/출력 경로와 파라미터
 PAIRS_CSV = "pairs_100.csv"         # id,image,mask
 OUT_DIR   = Path("outputs_unet")
 OUT_DIR.mkdir(exist_ok=True, parents=True)
@@ -27,6 +25,8 @@ THRESH = 0.5          # pred mask threshold
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
+#### Module 2: 시드 고정
+# 재현성 확보
 def seed_everything(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -35,9 +35,8 @@ def seed_everything(seed=42):
 
 seed_everything(SEED)
 
-# =========================
-# Utils: preprocessing
-# =========================
+#### Module 3: 전처리 유틸
+# 그레이 로드와 정규화
 def read_gray(path):
     # OpenCV는 BGR. 원본이 green이든 grayscale이든 일단 gray로 통일.
     img = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
@@ -54,9 +53,8 @@ def norm01(img):
     img = np.clip((img - lo) / (hi - lo + 1e-6), 0, 1)
     return img
 
-# =========================
-# Dataset: random patches
-# =========================
+#### Module 4: 데이터셋
+# 랜덤 패치 샘플링
 class PatchSegDataset(Dataset):
     def __init__(self, df, patch=512, augment=True):
         self.df = df.reset_index(drop=True)
@@ -119,9 +117,8 @@ class PatchSegDataset(Dataset):
         y = torch.from_numpy(y).unsqueeze(0)
         return x, y
 
-# =========================
-# Simple U-Net (light)
-# =========================
+#### Module 5: 모델 정의
+# 경량 U-Net
 def conv_block(in_ch, out_ch):
     return nn.Sequential(
         nn.Conv2d(in_ch, out_ch, 3, padding=1),
@@ -173,9 +170,8 @@ class UNet(nn.Module):
 
         return self.out(d1)
 
-# =========================
-# Tiled inference (full-res 유지)
-# =========================
+#### Module 6: 타일 추론
+# 원본 해상도 유지
 @torch.no_grad()
 def predict_full_mask(model, img_gray, tile=512, overlap=64):
     """
@@ -216,9 +212,8 @@ def predict_full_mask(model, img_gray, tile=512, overlap=64):
     pred = (out_prob >= THRESH).astype(np.uint8)
     return pred, out_prob
 
-# =========================
-# IntDen 계산 (ImageJ 방식)
-# =========================
+#### Module 7: IntDen/배경 박스
+# ImageJ 방식 IntDen 계산
 def intden(img_gray, mask01):
     """
     ImageJ IntDen = sum of pixel intensities within ROI
@@ -291,9 +286,8 @@ def save_qc_overlay(img_gray, neur_mask, bg_box, out_path):
 
     cv2.imwrite(str(out_path), vis)
 
-# =========================
-# Train / Validate
-# =========================
+#### Module 8: 학습/검증
+# BCE + Dice 기반 학습
 def dice_loss(logits, targets, eps=1e-6):
     probs = torch.sigmoid(logits)
     num = 2*(probs*targets).sum(dim=(2,3)) + eps
@@ -325,9 +319,8 @@ def valid_one_epoch(model, loader):
         total += loss.item()
     return total/ max(1, len(loader))
 
-# =========================
-# Main
-# =========================
+#### Module 9: 메인 실행
+# 학습 후 QC/정량 저장
 def main():
     df = pd.read_csv(PAIRS_CSV)
     print("[INFO] paired:", len(df))

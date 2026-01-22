@@ -109,3 +109,8 @@ results/result_YYYY-MM-DD/
   outputs/   # generated
   results/   # generated
 
+---
+
+## 실험 스크립트 정리
+
+실험 단계별 스크립트 흐름과 파일명 규칙은 `src/README.md`에 정리했습니다.

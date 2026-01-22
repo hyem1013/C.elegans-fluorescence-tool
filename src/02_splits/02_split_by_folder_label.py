@@ -1,11 +1,9 @@
-# 인벤토리 CSV에서 train/val/test split을 만든다.
 import shutil
 from pathlib import Path
 import pandas as pd
 
-# =========================
-# 설정
-# =========================
+#### Module 1: 입력 설정
+# CSV 경로와 출력 폴더
 CSV_PATH = Path("/Users/admin/c.elegans/outputs/inventory_labeled.csv")
 
 # 복사본 저장 위치 (네가 원한 경로)
@@ -25,9 +23,8 @@ GROUP_MAP = {
 # 허용 확장자
 EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
-# =========================
-# main
-# =========================
+#### Module 2: 메인 실행
+# 그룹별로 파일 복사 및 새 CSV 생성
 def main():
     if not CSV_PATH.exists():
         raise FileNotFoundError(f"CSV not found: {CSV_PATH}")

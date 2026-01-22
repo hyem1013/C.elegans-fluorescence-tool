@@ -1,4 +1,3 @@
-# 수동/자유 마스크 테스트용 QC 스크립트다.
 import os
 import random
 from pathlib import Path
@@ -11,11 +10,8 @@ import torch
 import torch.nn as nn
 from torch.utils.data import Dataset, DataLoader
 
-## 초기에 만든 마스크 30장으로 테스트
-
-# =========================
-# Config
-# =========================
+#### Module 1: 설정
+# 수동 마스크 30장 테스트
 PROJECT_DIR = Path(".")               # 현재 작업 폴더가 c.elegans라고 가정
 DATA_DIR = PROJECT_DIR / "datasets"
 IMAGES_DIR = DATA_DIR / "images"
@@ -34,6 +30,8 @@ LR = 1e-3
 VAL_RATIO = 0.2
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
+#### Module 2: 시드 고정
+# 재현성 확보
 def seed_everything(seed=42):
     random.seed(seed)
     np.random.seed(seed)
@@ -42,9 +40,8 @@ def seed_everything(seed=42):
 
 seed_everything(SEED)
 
-# =========================
-# Helpers: list paired ids
-# =========================
+#### Module 3: 페어 ID 수집
+# 이미지/마스크 매칭
 def get_paired_ids(images_dir: Path, masks_dir: Path):
     """
     images: {id}.jpg
@@ -80,9 +77,8 @@ train_ids = paired_ids[val_n:]
 
 print(f"[INFO] Train: {len(train_ids)}, Val: {len(val_ids)}")
 
-# =========================
-# Dataset
-# =========================
+#### Module 4: 데이터셋
+# 이미지/마스크 로드
 class NeuronSegDataset(Dataset):
     def __init__(self, ids, images_dir, masks_dir, img_size=256):
         self.ids = ids
@@ -127,9 +123,8 @@ val_ds   = NeuronSegDataset(val_ids, IMAGES_DIR, MASKS_DIR, IMG_SIZE)
 train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True, num_workers=0)
 val_loader   = DataLoader(val_ds, batch_size=1, shuffle=False, num_workers=0)
 
-# =========================
-# Simple U-Net (tiny)
-# =========================
+#### Module 5: 모델 정의
+# 간단한 U-Net
 class DoubleConv(nn.Module):
     def __init__(self, in_ch, out_ch):
         super().__init__()
@@ -186,9 +181,8 @@ class UNetTiny(nn.Module):
 
         return self.out(d1)
 
-# =========================
-# Loss: BCE + Dice
-# =========================
+#### Module 6: 손실 함수
+# BCE + Dice
 def dice_loss(logits, targets, eps=1e-6):
     probs = torch.sigmoid(logits)
     num = 2 * (probs * targets).sum(dim=(2,3))
@@ -201,9 +195,8 @@ bce = nn.BCEWithLogitsLoss()
 def loss_fn(logits, targets):
     return 0.5 * bce(logits, targets) + 0.5 * dice_loss(logits, targets)
 
-# =========================
-# Train / Val
-# =========================
+#### Module 7: 학습/검증
+# 최적 모델 저장
 model = UNetTiny().to(DEVICE)
 opt = torch.optim.Adam(model.parameters(), lr=LR)
 
@@ -244,9 +237,8 @@ for epoch in range(1, EPOCHS + 1):
 
 print(f"[INFO] Best model saved to: {best_path}")
 
-# =========================
-# Inference: save predicted masks for val set
-# =========================
+#### Module 8: 예측 저장
+# 검증 세트 마스크 저장
 model.load_state_dict(torch.load(best_path, map_location=DEVICE))
 model.eval()
 

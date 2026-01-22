@@ -1,14 +1,17 @@
-# 이미지/마스크 ID를 매칭해 페어 CSV를 만든다.
 import re
 from pathlib import Path
 
+#### Module 1: 입력 설정
+# 이미지/마스크 폴더 경로
 IMG_DIR = Path("datasets/images")
 MSK_DIR = Path("datasets/masks")
 
+#### Module 2: ID 파싱
+# 파일명에서 숫자 ID 추출
 def extract_id(p: Path) -> str:
     """
     파일명에서 '첫 번째 숫자 덩어리'를 ID로 사용.
-    예) 001.png -> '1',  12-1.png -> '12' (필요하면 규칙 바꿀 수 있음)
+    예) 001.png -> '1',  12-1.png -> '12'
     """
     stem = p.stem  # 확장자 제거
     m = re.search(r"\d+", stem)
@@ -16,6 +19,8 @@ def extract_id(p: Path) -> str:
         return None
     return str(int(m.group()))  # '001' -> '1'
 
+#### Module 3: 매핑 생성
+# 폴더 내 파일을 ID별로 묶기
 def build_map(folder: Path, exts=(".png", ".jpg", ".jpeg", ".tif", ".tiff")):
     mp = {}
     for p in folder.iterdir():
@@ -27,6 +32,8 @@ def build_map(folder: Path, exts=(".png", ".jpg", ".jpeg", ".tif", ".tiff")):
         mp.setdefault(_id, []).append(p)
     return mp
 
+#### Module 4: 페어링/리포트
+# ID 매칭, 누락 확인, CSV 저장
 img_map = build_map(IMG_DIR)
 msk_map = build_map(MSK_DIR)
 

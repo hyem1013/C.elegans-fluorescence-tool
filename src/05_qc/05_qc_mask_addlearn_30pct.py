@@ -6,9 +6,8 @@ from PIL import Image
 import torch
 import torch.nn as nn
 
-# -------------------------
-# 모델 정의 (학습과 동일해야 함)
-# -------------------------
+#### Module 1: 모델 정의
+# 학습과 동일한 U-Net
 def conv_block(in_ch, out_ch):
     return nn.Sequential(
         nn.Conv2d(in_ch, out_ch, 3, padding=1),
@@ -60,9 +59,8 @@ class UNet(nn.Module):
 
         return self.out(d1)
 
-# -------------------------
-# 설정 (너 폴더 구조에 맞춤)
-# -------------------------
+#### Module 2: 설정
+# 경로 및 head 비율
 PROJECT_ROOT = Path(".")  # c.elegans 루트에서 실행 가정
 
 # ✅ 여기 모델 경로만 바꾸면 됨
@@ -81,9 +79,8 @@ HEAD_FRAC = 0.30  # ✅ 앞 30%
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
-# -------------------------
-# 유틸
-# -------------------------
+#### Module 3: 유틸
+# 로드/저장 함수
 def load_image_as_tensor(img_path, size=512):
     # UNet in_ch=1 이므로 1채널로
     img = Image.open(img_path).convert("L")
@@ -139,9 +136,8 @@ def head_from_worm_mask(worm_mask01: np.ndarray, head_frac: float = 0.30) -> np.
     head_mask[head_coords[:, 1].astype(int), head_coords[:, 0].astype(int)] = 1
     return head_mask
 
-# -------------------------
-# 모델 로드
-# -------------------------
+#### Module 4: 모델 로드
+# 체크포인트 로드
 def load_model(model_path):
     ckpt = torch.load(model_path, map_location="cpu")
     if isinstance(ckpt, dict) and "model" in ckpt:
@@ -152,9 +148,8 @@ def load_model(model_path):
     model.eval()
     return model
 
-# -------------------------
-# 추론
-# -------------------------
+#### Module 5: 추론
+# head 30% 마스크 생성
 @torch.no_grad()
 def infer_prob(model, img_tensor: torch.Tensor):
     model.eval()
@@ -199,6 +194,8 @@ def run_group(group_name: str, group_dir: Path, model, limit=50):
         stats = mask_pixel_stats(head_mask01)
         print(f"[{group_name}] {idx:02d}  {img_path.name}  head_area_px={stats['mask_area_px']}")
 
+#### Module 6: 메인 실행
+# 그룹별 추론 수행
 def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 

@@ -3,13 +3,17 @@ from pathlib import Path
 
 import pandas as pd
 
+#### Module 1: 입력 설정
+# 이미지 확장자와 정렬 기준
 IMG_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
 
-
+#### Module 2: 유틸
+# 자연 정렬 키
 def natural_key(s: str):
     return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", s)]
 
-
+#### Module 3: 인벤토리 생성
+# 실험 폴더를 훑어 CSV로 저장
 def main():
     root = Path("/Volumes/NO NAME/BZ555")
     if not root.exists():
