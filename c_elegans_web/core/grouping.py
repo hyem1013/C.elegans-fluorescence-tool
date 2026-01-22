@@ -4,9 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import List, Tuple, Dict, Optional
 
-# =========================
-# 최종 라벨(고정) - 12개만
-# =========================
+#### Module 1: 라벨/정렬 기준
+# 최종 그룹 라벨(12개)과 정렬 인덱스 정의
 ORDERED_LABELS = [
     "Control", "6-OHDA", "Levo", "treatment",
     "E.V", "E.V(6)", "E.V(L)", "E.V(treat)",
@@ -14,9 +13,8 @@ ORDERED_LABELS = [
 ]
 ORDER_IDX = {k: i for i, k in enumerate(ORDERED_LABELS)}
 
-# =========================
-# 유틸
-# =========================
+#### Module 2: 경로/문자열 유틸
+# 숨김 파일, 경로 분해, 문자열 정리용 함수 모음
 def _is_hidden(path: str) -> bool:
     base = os.path.basename(path)
     return base.startswith(".") or base.startswith("._")
@@ -39,9 +37,8 @@ def _clean(s: str) -> str:
     s = re.sub(r"\s+", " ", s)
     return s
 
-# =========================
-# 키워드 패턴 (base/cond)
-# =========================
+#### Module 3: 키워드 패턴
+# 그룹 판정을 위한 정규식 패턴 모음
 RGX_EV = re.compile(r"\b(e\.?v\.?|ev|vehicle|empty[_\s-]*vector)\b", re.I)
 RGX_DAF = re.compile(r"(daf[\s_-]*16)", re.I)
 RGX_CTRL = re.compile(r"\b(c|ctrl|control)\b", re.I)
@@ -49,10 +46,9 @@ RGX_CTRL = re.compile(r"\b(c|ctrl|control)\b", re.I)
 RGX_6 = re.compile(r"(6[\s_-]*ohda|6ohda|\b6\b)", re.I)
 RGX_L = re.compile(r"(l[\s_-]*dopa|ldopa|levo|levodopa|\bl\b)", re.I)
 
-# =========================
-# 괄호 파싱 (일반/전각/대괄호/중괄호까지)
-#   E.V(abc), E.V（abc）, E.V[abc], E.V{abc}
-# =========================
+#### Module 4: 괄호 파싱
+# 괄호 안 조건을 추출해 6/L/TREAT로 정규화
+# E.V(abc), E.V（abc）, E.V[abc], E.V{abc}
 PAREN_ANY = re.compile(
     r"^(?P<head>.*?)\s*[\(\[\{（]\s*(?P<inner>.*?)\s*[\)\]\}）]\s*$"
 )
@@ -81,9 +77,8 @@ def _normalize_cond(inner: str) -> Optional[str]:
         return "L"
     return "TREAT"
 
-# =========================
+#### Module 5: 잡음 폴더 필터
 # treat 판정 시 제외할 "기술 폴더"
-# =========================
 IGNORE_FOLDERS = {
     "images","image","img","imgs",
     "masks","mask",
@@ -107,18 +102,16 @@ def _is_noise_folder(name: str) -> bool:
         return True
     return False
 
-# =========================
-# 결정 구조체
-# =========================
+#### Module 6: 결과 구조체
+# 그룹 판정 결과 저장용 타입
 @dataclass
 class GroupDecision:
     group: str
     ambiguous: bool
     reason: str
 
-# =========================
-# 핵심 결정 로직
-# =========================
+#### Module 7: 그룹 판정 로직
+# 경로/파일명을 기준으로 12개 그룹 중 하나로 매핑
 def decide_group(rel_path: str) -> GroupDecision:
     """
     반드시 12개 중 하나로 강제:
@@ -132,10 +125,7 @@ def decide_group(rel_path: str) -> GroupDecision:
     folders, filename = _split(rel_path)
     st = _stem(filename)
 
-    # -------------------------
-    # 1) base/cond를 결정하는 "강력한 힌트" 먼저 잡기
-    #    - E.V(??) / daf-16(??) 형태면 inner로 cond 결정
-    # -------------------------
+    # 1) 괄호 힌트로 base/cond 결정 (E.V(??), daf-16(??))
     base_hint: Optional[str] = None   # "EV" / "DAF"
     cond_hint: Optional[str] = None   # "6" / "L" / "TREAT"
 
@@ -149,7 +139,7 @@ def decide_group(rel_path: str) -> GroupDecision:
         if inner is None:
             continue
 
-        # head가 EV/daf-16인지 확인 (head 쪽에 EV/DAF 키워드가 들어있으면 인정)
+        # head에 EV/DAF 키워드가 있으면 base 힌트로 인정
         if RGX_EV.search(head):
             base_hint = "EV"
             cond_hint = _normalize_cond(inner) or cond_hint
@@ -157,19 +147,12 @@ def decide_group(rel_path: str) -> GroupDecision:
             base_hint = "DAF"
             cond_hint = _normalize_cond(inner) or cond_hint
 
-        # head가 없고 token 자체가 "E.V(…)"처럼만 있는 경우도 head에 잡힘
 
-    # -------------------------
-    # 2) 전체 텍스트 만들기 (폴더/파일)
-    # -------------------------
+    # 2) 폴더/파일 전체 텍스트 구성
     tokens = [_clean(x) for x in folders] + [_clean(st)]
     text = " / ".join([t for t in tokens if t])
 
-    # -------------------------
-    # 3) base 결정
-    #    - bracket 기반 힌트가 있으면 그게 최우선
-    #    - 아니면 전체 텍스트에서 탐색 (DAF가 EV보다 우선)
-    # -------------------------
+    # 3) base 결정 (힌트 우선, 없으면 텍스트 탐색)
     base = "WT"
     if base_hint == "EV":
         base = "EV"
@@ -182,10 +165,7 @@ def decide_group(rel_path: str) -> GroupDecision:
         if RGX_DAF.search(text):
             base = "DAF"
 
-    # -------------------------
-    # 4) condition 결정
-    #    우선순위: bracket 힌트 > 6 > L > treat > none
-    # -------------------------
+    # 4) cond 결정 (우선순위: 괄호 힌트 > 6 > L > treat > none)
     if cond_hint in ("6", "L", "TREAT"):
         cond = cond_hint
     else:
@@ -194,23 +174,21 @@ def decide_group(rel_path: str) -> GroupDecision:
         elif RGX_L.search(text):
             cond = "L"
         else:
-            # treat 판정:
-            # - base/cond/control 키워드도 아니고 기술폴더도 아닌 "물질 폴더"가 있으면 treat
+            # treat 판정: 키워드/기술폴더가 아닌 폴더가 있으면 treat
             treat_hit = False
             for f in folders:
                 f = _clean(f)
                 if not f:
                     continue
 
-                # bracket 안(inner)이 존재하면(그리고 6/L이 아니면) treat로 간주했어야 함
-                # 위에서 못 잡았을 수 있으니 한 번 더:
+                # bracket inner가 있으면 한번 더 cond 판정
                 head2, inner2 = _extract_bracket(f)
                 if inner2:
                     c2 = _normalize_cond(inner2)
                     if c2 == "TREAT":
                         treat_hit = True
                         break
-                    # c2가 6/L이면 위에서 걸렸어야 하지만 혹시 몰라:
+                    # 6/L이면 즉시 확정
                     if c2 == "6":
                         return _final(base, "6", "inner6_fallback")
                     if c2 == "L":
@@ -224,7 +202,7 @@ def decide_group(rel_path: str) -> GroupDecision:
                 if RGX_6.search(low) or RGX_L.search(low):
                     continue
 
-                # 여기 남는 건 '물질/처치명'으로 간주
+                # 남는 폴더는 처치명으로 간주
                 treat_hit = True
                 break
 
@@ -232,6 +210,8 @@ def decide_group(rel_path: str) -> GroupDecision:
 
     return _final(base, cond, "ok")
 
+#### Module 8: 최종 라벨 매핑
+# base/cond 조합을 최종 그룹명으로 변환
 def _final(base: str, cond: str, reason: str) -> GroupDecision:
     # base: WT/EV/DAF, cond: NONE/6/L/TREAT
     if base == "WT":
@@ -261,6 +241,8 @@ def _final(base: str, cond: str, reason: str) -> GroupDecision:
         return GroupDecision("daf-16(L)", False, f"DAF+L:{reason}")
     return GroupDecision("daf-16(treat)", False, f"DAF+TREAT:{reason}")
 
+#### Module 9: 그룹 테이블 생성
+# 파일 목록을 그룹/카운트 테이블로 정리
 def build_group_table(rel_paths: List[str]) -> Tuple[List[Dict], Dict[str, int], List[str]]:
     rows: List[Dict] = []
     counts: Dict[str, int] = {}

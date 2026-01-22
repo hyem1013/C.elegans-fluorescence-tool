@@ -11,6 +11,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+#### Module 1: 통계 유틸
+# 유의성 표시와 Welch t-test 계산
 def p_to_stars(p: float) -> str:
     if not np.isfinite(p):
         return "n/a"
@@ -19,6 +21,8 @@ def p_to_stars(p: float) -> str:
     if p < 0.05:  return "*"
     return "ns"
 
+#### Module 2: Welch t-test
+# 표본 2개 간 유의성 계산
 def welch_ttest(a: np.ndarray, b: np.ndarray) -> Tuple[float,float,float]:
     a = np.asarray(a, float); b = np.asarray(b, float)
     a = a[np.isfinite(a)]; b = b[np.isfinite(b)]
@@ -45,6 +49,8 @@ def welch_ttest(a: np.ndarray, b: np.ndarray) -> Tuple[float,float,float]:
         p = 2.0 * (1.0 - 0.5 * (1.0 + erf(z / sqrt(2.0))))
     return float(t), float(df), float(p)
 
+#### Module 3: 바+스캐터 플롯
+# baseline 대비 유의성 별표 표시
 def plot_bar_scatter_with_stars(
     per_df: pd.DataFrame,
     out_png: str,

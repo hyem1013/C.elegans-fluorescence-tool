@@ -28,7 +28,8 @@ except Exception as e:  # pragma: no cover
 
 CODE_VERSION = "reporting_v3_auto_mode_other"
 
-# 원하는 고정 라벨 순서
+#### Module 1: 라벨/정렬 기준
+# 그룹 표준 라벨과 정렬 인덱스 정의
 ORDERED_LABELS = [
     "Control", "6-OHDA", "Levodopa", "Treatment",
     "E.V", "E.V(6)", "E.V(L)", "E.V(Treat)",
@@ -36,10 +37,8 @@ ORDERED_LABELS = [
 ]
 ORDER_IDX = {k: i for i, k in enumerate(ORDERED_LABELS)}
 
-
-# -------------------------
-# helpers
-# -------------------------
+#### Module 2: 공용 유틸
+# 디렉터리, 경로, 컬럼 식별 등 공통 기능
 def _ensure_dir(p: Path) -> None:
     p.mkdir(parents=True, exist_ok=True)
 
@@ -64,6 +63,8 @@ def _id_col(df: pd.DataFrame) -> str:
     raise ValueError("df must contain 'filename' or 'image_id'")
 
 
+#### Module 3: 그룹 정규화
+# 입력 그룹명을 표준 라벨로 정리
 def _canonical_group(name: str) -> str:
     """
     - 고정 라벨: Control / 6-OHDA / Levodopa / Treatment
@@ -83,7 +84,7 @@ def _canonical_group(name: str) -> str:
     # 공통 정규화 (공백/언더스코어/하이픈 제거)
     low_compact = low.replace(" ", "").replace("_", "").replace("-", "")
 
-    # WT
+    # WT 표기 통일
     wt_map = {
         "control": "Control",
         "ctrl": "Control",
@@ -98,12 +99,11 @@ def _canonical_group(name: str) -> str:
     if low_compact in wt_map:
         return wt_map[low_compact]
 
-    # E.V 계열 (괄호 패턴 허용)
-    # 예: ev, e.v, vehicle, emptyvector
+    # E.V 계열 표기 통일
     if low_compact in ("ev", "e.v", "e.v.", "vehicle", "emptyvector"):
         return "E.V"
 
-    # ev( ... )
+    # ev( ... ) 변형 처리
     m_ev = re.match(r"^(e\.?v)\((.+)\)$", low.replace(" ", ""))
     if m_ev:
         inside = m_ev.group(2).strip().lower()
@@ -115,7 +115,7 @@ def _canonical_group(name: str) -> str:
         # 나머지는 전부 treat로 강제
         return "E.V(Treat)"
 
-    # daf-16 계열
+    # daf-16 계열 표기 통일
     if low_compact in ("daf16", "daf-16", "daf_16"):
         return "daf-16"
 
@@ -129,7 +129,7 @@ def _canonical_group(name: str) -> str:
             return "daf-16(L)"
         return "daf-16(Treat)"
 
-    # 이미 표준 이름으로 들어오는 경우
+    # 이미 표준 라벨인 경우
     direct_map = {
         "e.v(6)": "E.V(6)",
         "e.v(l)": "E.V(L)",
@@ -141,10 +141,12 @@ def _canonical_group(name: str) -> str:
     if low in direct_map:
         return direct_map[low]
 
-    # 그 외: Other(사용자 커스텀 라벨)로 그대로 둔다
+    # 그 외는 커스텀 라벨로 유지
     return s
 
 
+#### Module 4: 통계/모드 판정
+# 그룹 정렬, 유의성, t-test 등 계산
 def _group_sort_key(g: str) -> Tuple[int, str]:
     canon = _canonical_group(g)
     return (ORDER_IDX.get(canon, 999), str(canon))
@@ -191,11 +193,7 @@ def _welch_ttest(a: np.ndarray, b: np.ndarray) -> Tuple[float, float, float]:
 
 
 def detect_mode(present_groups: List[str]) -> str:
-    """
-    자동 실험 판별:
-    - E.V 또는 daf-16 계열이 하나라도 존재하면 RNAi 모드
-    - 아니면 WT 모드(4그룹)
-    """
+    """그룹 구성에 따라 wt/rnai 모드 판정"""
     gset = set(present_groups)
     for g in gset:
         if str(g).startswith("E.V") or str(g).startswith("daf-16"):
@@ -204,11 +202,7 @@ def detect_mode(present_groups: List[str]) -> str:
 
 
 def baseline_of(group: str, mode: str) -> Optional[str]:
-    """
-    유의성(별표) 및 per_image p-value baseline 규칙.
-    - WT 모드: Control/Levodopa/Treatment 및 Other(ORDERED_LABELS 외 그룹) -> 6-OHDA
-    - RNAi 모드: E.V 쪽 -> E.V(6), daf-16 쪽 -> daf-16(6)
-    """
+    """그룹별 baseline 라벨 결정"""
     g = group
 
     if mode == "rnai":
@@ -216,7 +210,7 @@ def baseline_of(group: str, mode: str) -> Optional[str]:
             return "E.V(6)"
         if g in ("daf-16", "daf-16(L)", "daf-16(Treat)"):
             return "daf-16(6)"
-        # RNAi 모드에서 WT 그룹이 섞여 들어와도, WT baseline은 유지(가능하면)
+        # RNAi 모드에서 WT 그룹이 섞여도 WT baseline 유지
         if g in ("Control", "Levodopa", "Treatment") or (g not in ORDERED_LABELS and not g.startswith("E.V") and not g.startswith("daf-16")):
             return "6-OHDA"
         return None
@@ -225,13 +219,15 @@ def baseline_of(group: str, mode: str) -> Optional[str]:
     if g in ("Control", "Levodopa", "Treatment"):
         return "6-OHDA"
 
-    # Other(커스텀 그룹)도 WT baseline에 포함
+    # 커스텀 그룹도 WT baseline 포함
     if g not in ORDERED_LABELS:
         return "6-OHDA"
 
     return None
 
 
+#### Module 5: 요약/비교 테이블
+# 요약 통계와 비교쌍 생성
 def _summary_table(df: pd.DataFrame) -> pd.DataFrame:
     g = df.groupby("group")["corrected_intensity"]
     out = g.agg(count="count", mean="mean", std="std").reset_index()
@@ -241,12 +237,7 @@ def _summary_table(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _build_comparisons(present_groups: List[str], mode: str) -> List[Tuple[str, str, str]]:
-    """
-    네가 정리한 규칙 반영:
-    - WT(Non-RNAi): 4그룹(및 Other 포함 가능)에서 유의성은 '각 그룹 vs 6-OHDA'만
-    - RNAi: "E.V vs daf-16" 비교(조건별) + (선택) within-set baseline 비교는 recovery 계산에만 쓰고 stats는 옵션
-      -> 여기서는 stats는 "E.V vs daf-16"만 만든다
-    """
+    """WT는 6-OHDA 기준 비교, RNAi는 E.V vs daf-16 비교만 생성"""
     gset = set(present_groups)
     comps: List[Tuple[str, str, str]] = []
 
@@ -268,7 +259,7 @@ def _build_comparisons(present_groups: List[str], mode: str) -> List[Tuple[str, 
                     comps.append((f"{a} vs 6-OHDA", a, "6-OHDA"))
         return comps
 
-    # RNAi mode: E.V vs daf-16만 비교 (조건별)
+    # RNAi 모드: E.V vs daf-16만 비교
     pairs = [
         ("E.V", "daf-16"),
         ("E.V(6)", "daf-16(6)"),
@@ -279,7 +270,7 @@ def _build_comparisons(present_groups: List[str], mode: str) -> List[Tuple[str, 
         if a in gset and b in gset:
             comps.append((f"{a} vs {b}", a, b))
 
-    # RNAi 모드에서도 WT 그룹이 함께 들어오면 WT 비교도 추가(원하면 유지)
+    # RNAi 모드에서 WT 그룹이 함께 있으면 WT 비교도 추가
     if "6-OHDA" in gset:
         for a in ("Control", "Levodopa", "Treatment"):
             if a in gset:
@@ -314,13 +305,7 @@ def _stats_table(df: pd.DataFrame, mode: str) -> pd.DataFrame:
 
 
 def _baseline_p_map(stats_df: pd.DataFrame, present_groups: List[str], mode: str) -> Dict[str, float]:
-    """
-    per_image 및 barplot 별표 기준:
-    group -> p_value (group vs its baseline)만 추출.
-    - WT: group vs 6-OHDA (Other 포함)
-    - RNAi: 별표는 기본적으로 "within baseline"이 아니라 "E.V vs daf-16" 비교라서
-            별표를 어디에 붙일지 규칙이 필요함.
-    """
+    """baseline 비교 p-value만 추려 그룹별로 매핑"""
     p_map: Dict[str, float] = {}
     if stats_df is None or stats_df.empty:
         return p_map
@@ -340,7 +325,7 @@ def _baseline_p_map(stats_df: pd.DataFrame, present_groups: List[str], mode: str
                 p_map[a] = float(p)
         return p_map
 
-    # RNAi: E.V(X) vs daf-16(X) 비교 p-value를 daf-16(X)쪽에 매핑
+    # RNAi: E.V(X) vs daf-16(X) p-value를 daf-16(X)에 매핑
     for r in stats_df.to_dict("records"):
         a = r.get("group_a")
         b = r.get("group_b")
@@ -354,7 +339,7 @@ def _baseline_p_map(stats_df: pd.DataFrame, present_groups: List[str], mode: str
         elif a.startswith("daf-16") and b.startswith("E.V"):
             p_map[a] = float(p)
 
-    # RNAi 모드에서 WT 비교도 포함시켰다면 WT 라벨에도 baseline p-value를 매핑
+    # RNAi 모드에서 WT 비교도 포함했다면 WT 라벨에 p-value 매핑
     for r in stats_df.to_dict("records"):
         a = r.get("group_a")
         b = r.get("group_b")
@@ -370,14 +355,10 @@ def _baseline_p_map(stats_df: pd.DataFrame, present_groups: List[str], mode: str
 
 
 def _recovery_tables(summary: pd.DataFrame, mode: str) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    회복률 계산
-    - WT RecoveryFrom6: Control=100, 6-OHDA=0
-    - RNAi Recovery: EV set / DAF set 각각 within-set baseline으로 Recovery 계산 + KD_effect
-    """
+    """WT/RNAi 회복률 테이블 생성"""
     summ = summary.set_index("group")
 
-    # WT recovery: 존재하는 모든 WT/Other 그룹에 대해 계산(6-OHDA & Control 있어야)
+    # WT recovery: 모든 WT/Other 그룹 계산 (Control, 6-OHDA 필요)
     wt_rows: List[Dict[str, object]] = []
     if "Control" in summ.index and "6-OHDA" in summ.index:
         mean_ctrl = float(summ.loc["Control", "mean"])
@@ -385,7 +366,7 @@ def _recovery_tables(summary: pd.DataFrame, mode: str) -> Tuple[pd.DataFrame, pd
         denom = (mean_ctrl - mean_6)
 
         for g in summary["group"].tolist():
-            # RNAi 라벨은 WT 회복률 표에서 빼고 싶으면 아래 continue 활성화
+            # RNAi 라벨 제외하려면 아래 continue 활성화
             # if str(g).startswith("E.V") or str(g).startswith("daf-16"):
             #     continue
             mean = float(summ.loc[g, "mean"])
@@ -444,9 +425,8 @@ def _recovery_tables(summary: pd.DataFrame, mode: str) -> Tuple[pd.DataFrame, pd
     return wt_recovery, rnai_recovery
 
 
-# -------------------------
-# plotting
-# -------------------------
+#### Module 6: 플롯 생성
+# 박스플롯, 바플롯, 회복률 플롯 저장
 def _save_plots(
     df: pd.DataFrame,
     summary: pd.DataFrame,
@@ -459,7 +439,7 @@ def _save_plots(
     _ensure_dir(out_dir)
     present = df["group"].unique().tolist()
 
-    # stable group order: 고정 라벨 먼저, 그 다음 Other
+    # 고정 라벨 우선 정렬 후 Other 추가
     groups = [g for g in ORDERED_LABELS if g in present]
     groups += [g for g in sorted(present, key=_group_sort_key) if g not in groups]
 
@@ -481,7 +461,7 @@ def _save_plots(
     fig.savefig(p_box, dpi=250)
     plt.close(fig)
 
-    # 2) barplot mean ± SEM (색상 그룹별)
+    # 2) barplot mean ± SEM
     summ = summary.copy()
     summ["sort_key"] = summ["group"].map(lambda x: _group_sort_key(str(x)))
     summ = summ.sort_values("sort_key").drop(columns=["sort_key"]).reset_index(drop=True)
@@ -498,7 +478,7 @@ def _save_plots(
     ax.set_ylabel("corrected_intensity")
     ax.set_title("Dopaminergic neuron fluorescence (Head − Background)")
 
-    # 별표 표시(p<=0.05): WT는 그룹별 baseline, RNAi는 daf-16쪽에 E.V vs daf-16 p-value 표시
+    # 별표 표시: WT는 baseline, RNAi는 daf-16 쪽에 표시
     baseline_p = _baseline_p_map(stats_df, present, mode)
     ymax = float((summ["mean"] + summ["sem"].fillna(0)).max()) if len(summ) else 1.0
     ypad = ymax * 0.04 if np.isfinite(ymax) and ymax != 0 else 1.0
@@ -568,9 +548,8 @@ def _save_plots(
     return paths
 
 
-# -------------------------
-# Excel writing
-# -------------------------
+#### Module 7: 엑셀 리포트
+# per_image, summary, stats, recovery 시트 작성
 def _write_excel(
     per_image: pd.DataFrame,
     summary: pd.DataFrame,
@@ -589,7 +568,7 @@ def _write_excel(
     header_fill = PatternFill("solid", fgColor="F2F2F2")
     wrap = Alignment(wrap_text=True, vertical="top")
 
-    # maps
+    # lookup maps
     summary_map = summary.set_index("group")[["count", "mean", "std", "sem"]].to_dict(orient="index")
     present_groups = summary["group"].tolist()
     baseline_p = _baseline_p_map(stats_df, present_groups, mode)
@@ -767,9 +746,8 @@ def _write_excel(
     wb.save(xlsx_path)
 
 
-# -------------------------
-# QC collection
-# -------------------------
+#### Module 8: QC 수집
+# 오버레이 이미지 복사
 def _collect_overlays(df: pd.DataFrame, qc_dir: Path, max_n: Optional[int] = None) -> List[Path]:
     overlay_cols = [c for c in ["overlay_path", "mask_path"] if c in df.columns]
     if not overlay_cols:
@@ -794,9 +772,8 @@ def _collect_overlays(df: pd.DataFrame, qc_dir: Path, max_n: Optional[int] = Non
     return out
 
 
-# -------------------------
-# public API
-# -------------------------
+#### Module 9: 리포트 생성 API
+# 결과 폴더/파일 생성 및 메타 정리
 def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
     if scipy_stats is None:
         raise RuntimeError("scipy is required. Install scipy to compute p-values and stars.")
@@ -809,7 +786,7 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
     if df["group"].isna().any() or (df["group"].astype(str).str.strip() == "").any():
         raise ValueError("group value is empty after canonicalization")
 
-    # corrected_intensity
+    # corrected_intensity 컬럼 보정
     if "corrected_intensity" not in df.columns:
         raw = None
         bg = None
@@ -830,10 +807,10 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
 
     id_col = _id_col(df)
 
-    # mode detect
+    # mode 판정
     mode = detect_mode(df["group"].unique().tolist())
 
-    # build per_image table
+    # per_image 테이블 구성
     per = df.copy()
     per = per.sort_values(
         by=["group", id_col],
@@ -841,7 +818,7 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
     ).reset_index(drop=True)
     per["idx"] = np.arange(1, len(per) + 1)
 
-    # fill columns
+    # 컬럼 정리
     per["filename"] = per.get("filename", per.get("image_id"))
     per["head_intden"] = per.get("head_intden", per.get("raw_intensity"))
     per["bg_intden"] = per.get("bg_intden", per.get("bg_intensity"))
@@ -934,4 +911,3 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
         "recovery_wt": wt_recovery,
         "recovery_rnai": rnai_recovery,
     }
-

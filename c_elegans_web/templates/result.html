@@ -1,12 +1,14 @@
 <!doctype html>
 <html lang="en">
 <head>
+  <!-- Module 1: 메타/스타일 -->
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="stylesheet" href="/static/style.css">
   <title>Result</title>
 </head>
 <body>
+  <!-- Module 2: 결과 카드 -->
   <div class="page">
     <div class="card">
       <h2>Analysis complete</h2>
@@ -24,6 +26,7 @@
         <p class="small">Elapsed: <span id="elapsed">0s</span></p>
       </div>
 
+      <!-- Module 3: 요약/통계 테이블 -->
       <div class="grid-2" style="margin-top:14px;">
         <div class="panel">
           <div class="panel-title">Summary</div>
@@ -90,6 +93,7 @@
         </div>
       </div>
 
+      <!-- Module 4: 플롯 -->
       <div class="panel" style="margin-top:14px;">
         <div class="panel-title">Plots</div>
         <div class="grid-2">
@@ -103,6 +107,7 @@
     </div>
   </div>
 
+  <!-- Module 5: 진행 상태 폴링 -->
   <script>
     const hasResults = {{ 'true' if summary_rows|length > 0 else 'false' }};
     const progressBox = document.getElementById("progressBox");

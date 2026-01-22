@@ -12,6 +12,8 @@ import torch
 from .model import load_unet
 from .plots import plot_bar_scatter_with_stars
 
+#### Module 1: 입력 전처리/로드
+# 이미지 정규화와 그레이스케일 로드
 def norm01(img: np.ndarray) -> np.ndarray:
     lo, hi = np.percentile(img, 1), np.percentile(img, 99.5)
     return np.clip((img - lo) / (hi - lo + 1e-6), 0, 1)
@@ -24,6 +26,8 @@ def read_gray(path: str) -> np.ndarray:
         img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     return img.astype(np.float32)
 
+#### Module 2: 타일 기반 예측
+# 큰 이미지를 타일로 나눠 UNet 마스크 예측
 @torch.no_grad()
 def predict_full_mask(model, img_gray, tile=512, overlap=64, thresh=0.5, device="cpu"):
     H, W = img_gray.shape
@@ -55,6 +59,8 @@ def predict_full_mask(model, img_gray, tile=512, overlap=64, thresh=0.5, device=
     pred = (out_prob >= thresh).astype(np.uint8)
     return pred, out_prob
 
+#### Module 3: 마스크/배경 계산
+# ROI, 배경 박스, 강도 계산
 def intden(img_gray: np.ndarray, mask01: np.ndarray) -> float:
     return float((img_gray.astype(np.float64) * mask01.astype(np.float64)).sum())
 
@@ -90,18 +96,22 @@ def find_bg_box_minmean(img_gray, bg_candidates_mask01, roi_area, step=10):
                 best = (x0, y0, x1, y1, side)
     return best
 
+#### Module 4: QC 오버레이 저장
+# ROI/배경 위치 시각화
 def save_qc_overlay(img_gray, neur_mask01, bg_box, out_path: str):
     vis = (norm01(img_gray) * 255).astype(np.uint8)
     vis = cv2.cvtColor(vis, cv2.COLOR_GRAY2BGR)
     cnts, _ = cv2.findContours((neur_mask01 * 255).astype(np.uint8),
                               cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    cv2.drawContours(vis, cnts, -1, (0,255,0), 2)  # ROI=green
+    cv2.drawContours(vis, cnts, -1, (0,255,0), 2)  # ROI green
     if bg_box is not None:
         x0,y0,x1,y1,_ = bg_box
-        cv2.rectangle(vis, (x0,y0), (x1-1,y1-1), (255,0,0), 2)  # BG=blue
+        cv2.rectangle(vis, (x0,y0), (x1-1,y1-1), (255,0,0), 2)  # BG blue
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(out_path, vis)
 
+#### Module 5: 전체 정량 파이프라인
+# 예측, 배경 보정, 리포트 생성
 def run_quantification(
     files: List[Dict],      # [{"path":..., "filename":..., "group":...}, ...]
     model_ckpt: str,

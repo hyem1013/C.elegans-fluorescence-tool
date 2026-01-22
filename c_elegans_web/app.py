@@ -32,12 +32,15 @@ MODEL_REGISTRY = {
 DEFAULT_MODEL_KEY = "unet_best"
 DEFAULT_MODEL_CKPT = os.environ.get("MODEL_CKPT", MODEL_REGISTRY.get(DEFAULT_MODEL_KEY, ""))
 
+#### Module 1: 앱/템플릿 설정
+# FastAPI 앱과 템플릿/정적 경로 등록
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
 app.mount("/results", StaticFiles(directory=RESULTS_DIR), name="results")
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 
-# ===== 고정 라벨 순서 =====
+#### Module 2: 라벨/정렬 기준
+# 고정 라벨과 정렬 인덱스
 ORDERED_LABELS = [
     "Control", "6-OHDA", "Levodopa", "Treatment",
     "E.V", "E.V(6)", "E.V(L)", "E.V(Treat)",
@@ -48,6 +51,8 @@ ORDER_IDX = {k: i for i, k in enumerate(ORDERED_LABELS)}
 IMG_EXTS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp")
 JOBS: Dict[str, Dict[str, object]] = {}
 
+#### Module 3: 경로/상태 유틸
+# run 디렉터리, 메타, 상태 관리
 def _safe_rel(p: str) -> str:
     p = p.replace("\\", "/").lstrip("/")
     p = p.replace("..", "")
@@ -84,7 +89,8 @@ def _pick_baseline(groups: List[str]) -> str:
         return "Control"
     return groups[0] if groups else "Control"
 
-# ===== Bulk 검색용 토큰 처리: jpg 때문에 pg 오매칭 방지 =====
+#### Module 4: 검색 토큰 처리
+# 확장자 제거 및 검색용 토큰 추출
 def _strip_img_ext(text: str) -> str:
     t = text
     for ext in IMG_EXTS:
@@ -108,7 +114,8 @@ def _sort_rows_grouped(rows: List[Dict]) -> None:
         return (gi, fn)
     rows.sort(key=key)
 
-# ===== Bulk apply를 "라벨 생성형"으로 =====
+#### Module 5: Bulk 라벨 생성
+# base/cond 조합을 고정 라벨로 변환
 def _normalize_base(base: str) -> str:
     b = (base or "").strip().lower()
     if b in ("ev", "e.v", "e.v.", "vehicle"):
@@ -133,9 +140,7 @@ def _normalize_cond(cond: str) -> str:
     return cond
 
 def _compose_label(base: str, cond: str) -> Optional[str]:
-    """
-    base(WT/EV/DAF) + cond(NONE/6/L/TREAT) -> 고정 12개 라벨 중 하나로 변환
-    """
+    """base+cond를 고정 라벨 중 하나로 변환"""
     base = _normalize_base(base)
     cond = _normalize_cond(cond)
 
@@ -165,11 +170,7 @@ def _compose_label(base: str, cond: str) -> Optional[str]:
     return None
 
 def _apply_bulk(rows: List[Dict], query: str, mode: str, base: str, cond: str, direct_label: str) -> int:
-    """
-    mode:
-      - "direct": direct_label로 바로 변경 (예: E.V(treat))
-      - "compose": base+cond로 라벨 생성해서 변경
-    """
+    """direct 또는 compose 모드로 일괄 라벨 변경"""
     q = (query or "").strip().lower()
     if not q:
         return 0
@@ -236,6 +237,8 @@ def _normalize_if_known(name: str) -> str:
     canon = _canonical_group(name)
     return canon if canon in ORDERED_LABELS else name
 
+#### Module 6: 업로드/리뷰 라우트
+# 파일 업로드, 그룹 확인 및 수정
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
     return templates.TemplateResponse("upload.html", {"request": request})
@@ -327,7 +330,7 @@ async def apply_changes(request: Request, run_id: str):
     with open(mp, "r", encoding="utf-8") as f:
         meta = json.load(f)
 
-    # ---------- settings ----------
+    # settings
     def _to_int(x, default):
         try:
             return int(str(x).strip())
@@ -349,7 +352,7 @@ async def apply_changes(request: Request, run_id: str):
 
     rows = meta["rows"]
 
-    # ---------- table individual edits ----------
+    # table individual edits
     for i, r in enumerate(rows):
         key = f"group__{i}"
         if key in form:
@@ -357,7 +360,7 @@ async def apply_changes(request: Request, run_id: str):
             if new_g:
                 rows[i]["group"] = _normalize_if_known(new_g)
 
-    # ---------- bulk apply (NEW: direct or compose) ----------
+    # bulk apply
     bulk_find = str(form.get("bulk_find", "")).strip()
 
     bulk_set_select = str(form.get("bulk_set_select", "")).strip()
@@ -371,7 +374,7 @@ async def apply_changes(request: Request, run_id: str):
     else:
         bulk_set = bulk_set_select
 
-    # 1) 사용자가 기존 방식(bulk_set)만 썼으면 direct로 처리
+    # direct 모드 처리
     changed = 0
     if bulk_find and bulk_set and not bulk_error:
         bulk_val = _normalize_if_known(bulk_set) if bulk_set_select != "Other" else _normalize_if_known(bulk_set)
@@ -390,7 +393,7 @@ async def apply_changes(request: Request, run_id: str):
             "error": bulk_error,
         }
 
-    # ---------- recalc counts ----------
+    # recalc counts
     counts: Dict[str, int] = {}
     ambiguous_groups = set()
 
@@ -419,6 +422,8 @@ async def apply_changes(request: Request, run_id: str):
         return RedirectResponse(url=f"/result/{run_id}", status_code=303)
     return RedirectResponse(url=f"/review/{run_id}", status_code=303)
 
+#### Module 7: 결과 페이지/분석 실행
+# 결과 페이지 렌더링 및 분석 워커 실행
 @app.post("/api/meta/{run_id}")
 def get_meta(run_id: str):
     mp = _meta_path(run_id)
@@ -603,6 +608,8 @@ def run_analyze(run_id: str):
 
     return RedirectResponse(url=f"/result/{run_id}", status_code=303)
 
+#### Module 8: 상태/다운로드 API
+# 진행 상태 및 결과 파일 다운로드
 @app.post("/run/{run_id}")
 def run_analysis(run_id: str):
     mp = _meta_path(run_id)

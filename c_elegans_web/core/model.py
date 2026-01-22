@@ -3,6 +3,8 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
+#### Module 1: 합성곱 블록 구성
+# U-Net 전체에서 반복 사용하는 Conv-BN-ReLU 패턴 정의
 def conv_block(in_ch, out_ch):
     return nn.Sequential(
         nn.Conv2d(in_ch, out_ch, 3, padding=1),
@@ -13,6 +15,8 @@ def conv_block(in_ch, out_ch):
         nn.ReLU(inplace=True),
     )
 
+#### Module 2: U-Net 모델 정의
+# 세그멘테이션을 위한 인코더/디코더 구조와 스킵 연결 구성
 class UNet(nn.Module):
     def __init__(self, in_ch=1, out_ch=1, base=32):
         super().__init__()
@@ -34,6 +38,8 @@ class UNet(nn.Module):
 
         self.out = nn.Conv2d(base, out_ch, 1)
 
+    #### Module 3: Forward 동작
+    # 인코더 특징 추출 후 병목층 적용, 스킵 연결로 디코딩 수행
     def forward(self, x):
         e1 = self.enc1(x)
         e2 = self.enc2(self.pool1(e1))
@@ -54,10 +60,11 @@ class UNet(nn.Module):
 
         return self.out(d1)
 
+#### Module 4: 모델 로더
+# 체크포인트 로드 후 eval 모드로 전환
 def load_unet(ckpt_path: str, device: str):
     model = UNet().to(device)
     ckpt = torch.load(ckpt_path, map_location=device)
     model.load_state_dict(ckpt)
     model.eval()
     return model
-

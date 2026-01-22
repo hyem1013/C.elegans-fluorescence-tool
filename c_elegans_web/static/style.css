@@ -1,6 +1,7 @@
 /* c_elegans_web/static/style.css */
 @import url("https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap");
 
+/* Module 1: 테마 변수 */
 :root{
   --bg:#f1f3f6;
   --bg2:#e7eef6;
@@ -14,6 +15,7 @@
   --radius: 18px;
 }
 
+/* Module 2: 기본 레이아웃 */
 *{ box-sizing: border-box; }
 body{
   margin:0;
@@ -25,12 +27,14 @@ body{
   color: var(--text);
 }
 
+/* Module 3: 공통 컨테이너 */
 .page{
   max-width: 1180px;
   margin: 46px auto;
   padding: 0 20px;
 }
 
+/* Module 4: 카드/텍스트 */
 .card{
   background: var(--card);
   border: 1px solid var(--border);
@@ -60,6 +64,7 @@ body{
   font-size: 13px;
 }
 
+/* Module 5: 폼 요소 */
 .label{
   display:block;
   margin: 10px 0 8px 0;
@@ -90,6 +95,7 @@ body{
 }
 .muted{ color: var(--muted); }
 
+/* Module 6: 버튼 */
 .btn-primary{
   background: linear-gradient(135deg, var(--accent) 0%, #1749ff 100%);
   color:#fff;
@@ -123,6 +129,7 @@ body{
   background:#fff;
 }
 
+/* Module 7: 헤더/메타 */
 .header-row{
   display:flex;
   align-items:flex-start;
@@ -140,6 +147,7 @@ body{
   font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
+/* Module 8: 안내 패널 */
 .notice{
   margin: 16px 0 18px 0;
   border: 1px solid var(--border);
@@ -157,12 +165,14 @@ body{
   line-height: 1.5;
 }
 
+/* Module 9: 레이아웃 그리드 */
 .grid-2{
   display:grid;
   grid-template-columns: 1fr 1.5fr;
   gap: 16px;
 }
 
+/* Module 10: 패널/칩 */
 .panel{
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -204,6 +214,7 @@ body{
 }
 .small-note.inline{ margin-top: 0; margin-left: 8px; display:inline-block; }
 
+/* Module 11: 설정 폼 */
 .settings-row{
   display:grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -260,12 +271,13 @@ body{
   align-items:center;
 }
 
+/* Module 12: 테이블 */
 .table-wrap{
   margin-top: 14px;
   border: 1px solid var(--border);
   border-radius: 14px;
-  overflow: auto; /* ✅ ambiguous 잘림 방지: 스크롤로 처리 */
-  max-height: 520px; /* 화면 넘어가도 깔끔 */
+  overflow: auto;
+  max-height: 520px;
 }
 
 .table{
@@ -314,7 +326,7 @@ body{
   flex-wrap: wrap;
 }
 
-/* Upload/result shared styles */
+/* Module 13: 업로드/결과 공용 */
 .btn{
   background: linear-gradient(135deg, var(--accent) 0%, #1749ff 100%);
   color: #fff;
@@ -361,6 +373,7 @@ body{
   font-size: 12px;
   color: var(--muted);
 }
+/* Module 14: 진행 바 */
 .barWrap{
   width: 100%;
   height: 10px;
@@ -375,7 +388,7 @@ body{
   transition: width 0.2s ease;
 }
 
-/* 반응형 */
+/* Module 15: 반응형 */
 @media (max-width: 900px){
   .grid-2{ grid-template-columns: 1fr; }
   .settings-row{ grid-template-columns: repeat(2, minmax(0, 1fr)); }
