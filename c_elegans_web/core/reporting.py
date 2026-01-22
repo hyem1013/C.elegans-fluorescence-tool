@@ -245,7 +245,7 @@ def _build_comparisons(present_groups: List[str], mode: str) -> List[Tuple[str, 
     네가 정리한 규칙 반영:
     - WT(Non-RNAi): 4그룹(및 Other 포함 가능)에서 유의성은 '각 그룹 vs 6-OHDA'만
     - RNAi: "E.V vs daf-16" 비교(조건별) + (선택) within-set baseline 비교는 recovery 계산에만 쓰고 stats는 옵션
-      -> 여기서는 stats는 "E.V vs daf-16"만 만든다 (네가 말한 방식)
+      -> 여기서는 stats는 "E.V vs daf-16"만 만든다
     """
     gset = set(present_groups)
     comps: List[Tuple[str, str, str]] = []
@@ -280,7 +280,6 @@ def _build_comparisons(present_groups: List[str], mode: str) -> List[Tuple[str, 
             comps.append((f"{a} vs {b}", a, b))
 
     # RNAi 모드에서도 WT 그룹이 함께 들어오면 WT 비교도 추가(원하면 유지)
-    # (원치 않으면 이 블록 통째로 삭제 가능)
     if "6-OHDA" in gset:
         for a in ("Control", "Levodopa", "Treatment"):
             if a in gset:
@@ -321,10 +320,6 @@ def _baseline_p_map(stats_df: pd.DataFrame, present_groups: List[str], mode: str
     - WT: group vs 6-OHDA (Other 포함)
     - RNAi: 별표는 기본적으로 "within baseline"이 아니라 "E.V vs daf-16" 비교라서
             별표를 어디에 붙일지 규칙이 필요함.
-      -> 네가 원한 방식 유지:
-         RNAi에서는 barplot 별표를 "E.V vs daf-16" 비교 결과로 붙인다.
-         즉, E.V와 daf-16 막대 각각에 같은 p-value를 붙이면 보기 애매하니
-         여기서는 'daf-16' 쪽 막대에 별표를 붙이도록(보편적) 처리한다.
     """
     p_map: Dict[str, float] = {}
     if stats_df is None or stats_df.empty:
@@ -376,7 +371,7 @@ def _baseline_p_map(stats_df: pd.DataFrame, present_groups: List[str], mode: str
 
 def _recovery_tables(summary: pd.DataFrame, mode: str) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
-    회복률 계산은 네가 말한 기존 방식 유지:
+    회복률 계산
     - WT RecoveryFrom6: Control=100, 6-OHDA=0
     - RNAi Recovery: EV set / DAF set 각각 within-set baseline으로 Recovery 계산 + KD_effect
     """
