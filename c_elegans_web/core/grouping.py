@@ -7,9 +7,9 @@ from typing import List, Tuple, Dict, Optional
 #### Module 1: 라벨/정렬 기준
 # 최종 그룹 라벨(12개)과 정렬 인덱스 정의
 ORDERED_LABELS = [
-    "Control", "6-OHDA", "Levo", "treatment",
-    "E.V", "E.V(6)", "E.V(L)", "E.V(treat)",
-    "daf-16", "daf-16(6)", "daf-16(L)", "daf-16(treat)"
+    "Control", "6-OHDA", "Levodopa", "Treatment",
+    "E.V", "E.V(6)", "E.V(L)", "E.V(Treat)",
+    "daf-16", "daf-16(6)", "daf-16(L)", "daf-16(Treat)"
 ]
 ORDER_IDX = {k: i for i, k in enumerate(ORDERED_LABELS)}
 
@@ -39,12 +39,13 @@ def _clean(s: str) -> str:
 
 #### Module 3: 키워드 패턴
 # 그룹 판정을 위한 정규식 패턴 모음
-RGX_EV = re.compile(r"\b(e\.?v\.?|ev|vehicle|empty[_\s-]*vector)\b", re.I)
-RGX_DAF = re.compile(r"(daf[\s_-]*16)", re.I)
-RGX_CTRL = re.compile(r"\b(c|ctrl|control)\b", re.I)
+RGX_EV = re.compile(r"(?<![0-9a-z])(?:e\.?\s*v\.?|ev|vehicle|empty[_\s-]*vector)(?:\s*[_-]?\s*\d+)?(?![0-9a-z])", re.I)
+RGX_DAF = re.compile(r"(?<![0-9a-z])(?:daf[\s_-]*16)(?:\s*[_-]?\s*\d+)?(?![0-9a-z])", re.I)
+RGX_CTRL = re.compile(r"(?<![0-9a-z])(?:ctrl|control)(?:\s*[_-]?\s*\d+)?(?![0-9a-z])", re.I)
 
-RGX_6 = re.compile(r"(6[\s_-]*ohda|6ohda|\b6\b)", re.I)
-RGX_L = re.compile(r"(l[\s_-]*dopa|ldopa|levo|levodopa|\bl\b)", re.I)
+RGX_6 = re.compile(r"(?<![0-9a-z])(?:6[\s_-]*ohda|6ohda)(?:\s*[_-]?\s*\d+)?(?![0-9a-z])|(?<![0-9a-z])6(?![0-9a-z])", re.I)
+RGX_L = re.compile(r"(?<![0-9a-z])(?:l[\s_-]*dopa|ldopa|levo|levodopa|l)(?:\s*[_-]?\s*\d+)?(?![0-9a-z])", re.I)
+RGX_T = re.compile(r"(?<![0-9a-z])(?:treat(?:ment)?|drug|t)(?:\s*[_-]?\s*\d+)?(?![0-9a-z])", re.I)
 
 #### Module 4: 괄호 파싱
 # 괄호 안 조건을 추출해 6/L/TREAT로 정규화
@@ -75,7 +76,20 @@ def _normalize_cond(inner: str) -> Optional[str]:
         return "6"
     if RGX_L.search(inner):
         return "L"
+    if RGX_T.search(inner):
+        return "TREAT"
     return "TREAT"
+
+def _explicit_cond_token(token: str) -> Optional[str]:
+    n = _clean(token).lower()
+    compact = n.replace(" ", "").replace(".", "")
+    if compact in ("6", "6ohda", "6-ohda"):
+        return "6"
+    if compact in ("l", "ldopa", "l-dopa", "levo", "levodopa"):
+        return "L"
+    if compact in ("t", "treat", "treatment", "drug"):
+        return "TREAT"
+    return None
 
 #### Module 5: 잡음 폴더 필터
 # treat 판정 시 제외할 "기술 폴더"
@@ -88,6 +102,8 @@ IGNORE_FOLDERS = {
     "train","test","val","valid",
     "predict","pred","inference",
     "channel","green","gfp",
+    "rep","reps","replicate","replicates","repeat",
+    "sample","samples","worm","worms","plate","plates",
 }
 
 def _is_noise_folder(name: str) -> bool:
@@ -95,6 +111,8 @@ def _is_noise_folder(name: str) -> bool:
     if not n:
         return True
     if n in IGNORE_FOLDERS:
+        return True
+    if re.fullmatch(r"(rep|reps|replicate|repeat|sample|worm|plate)[_-]?\d*", n):
         return True
     if re.fullmatch(r"[0-9]+'?(-[0-9]+)?", n):  # 숫자 폴더
         return True
@@ -115,9 +133,9 @@ class GroupDecision:
 def decide_group(rel_path: str) -> GroupDecision:
     """
     반드시 12개 중 하나로 강제:
-    Control, 6-OHDA, Levo, treatment,
-    E.V, E.V(6), E.V(L), E.V(treat),
-    daf-16, daf-16(6), daf-16(L), daf-16(treat)
+    Control, 6-OHDA, Levodopa, Treatment,
+    E.V, E.V(6), E.V(L), E.V(Treat),
+    daf-16, daf-16(6), daf-16(L), daf-16(Treat)
     """
     if _is_hidden(rel_path):
         return GroupDecision("_ignore", False, "hidden")
@@ -165,15 +183,46 @@ def decide_group(rel_path: str) -> GroupDecision:
         if RGX_DAF.search(text):
             base = "DAF"
 
-    # 4) cond 결정 (우선순위: 괄호 힌트 > 6 > L > treat > none)
+    # 4) cond 결정 (우선순위: 괄호 힌트 > 폴더/파일의 6/L/TREAT > treat > none)
     if cond_hint in ("6", "L", "TREAT"):
         cond = cond_hint
     else:
-        if RGX_6.search(text):
-            cond = "6"
-        elif RGX_L.search(text):
-            cond = "L"
-        else:
+        cond = None
+        for f in folders:
+            tok = _clean(f)
+            if not tok:
+                continue
+
+            explicit = _explicit_cond_token(tok)
+            if explicit:
+                cond = explicit
+                break
+
+            low = tok.lower()
+            if _is_noise_folder(low):
+                continue
+            if RGX_6.search(tok):
+                cond = "6"
+                break
+            if RGX_L.search(tok):
+                cond = "L"
+                break
+            if RGX_T.search(tok):
+                cond = "TREAT"
+                break
+
+        if cond is None:
+            explicit_st = _explicit_cond_token(st)
+            if explicit_st:
+                cond = explicit_st
+            elif RGX_6.search(st):
+                cond = "6"
+            elif RGX_L.search(st):
+                cond = "L"
+            elif RGX_T.search(st):
+                cond = "TREAT"
+
+        if cond is None:
             # treat 판정: 키워드/기술폴더가 아닌 폴더가 있으면 treat
             treat_hit = False
             for f in folders:
@@ -220,8 +269,8 @@ def _final(base: str, cond: str, reason: str) -> GroupDecision:
         if cond == "6":
             return GroupDecision("6-OHDA", False, f"WT+6:{reason}")
         if cond == "L":
-            return GroupDecision("Levo", False, f"WT+L:{reason}")
-        return GroupDecision("treatment", False, f"WT+TREAT:{reason}")
+            return GroupDecision("Levodopa", False, f"WT+L:{reason}")
+        return GroupDecision("Treatment", False, f"WT+TREAT:{reason}")
 
     if base == "EV":
         if cond == "NONE":
@@ -230,7 +279,7 @@ def _final(base: str, cond: str, reason: str) -> GroupDecision:
             return GroupDecision("E.V(6)", False, f"EV+6:{reason}")
         if cond == "L":
             return GroupDecision("E.V(L)", False, f"EV+L:{reason}")
-        return GroupDecision("E.V(treat)", False, f"EV+TREAT:{reason}")
+        return GroupDecision("E.V(Treat)", False, f"EV+TREAT:{reason}")
 
     # base == DAF
     if cond == "NONE":
@@ -239,7 +288,7 @@ def _final(base: str, cond: str, reason: str) -> GroupDecision:
         return GroupDecision("daf-16(6)", False, f"DAF+6:{reason}")
     if cond == "L":
         return GroupDecision("daf-16(L)", False, f"DAF+L:{reason}")
-    return GroupDecision("daf-16(treat)", False, f"DAF+TREAT:{reason}")
+    return GroupDecision("daf-16(Treat)", False, f"DAF+TREAT:{reason}")
 
 #### Module 9: 그룹 테이블 생성
 # 파일 목록을 그룹/카운트 테이블로 정리

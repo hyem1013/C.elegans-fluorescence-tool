@@ -11,16 +11,27 @@
   <!-- Module 2: 결과 카드 -->
   <div class="page">
     <div class="card">
-      <h2>Analysis complete</h2>
-      <p class="muted">Run ID: <b>{{ run_id }}</b> · {{ analyzed_at }}</p>
+      <h2 id="pageTitle">{% if summary_rows|length > 0 %}Analysis complete{% else %}Analysis running{% endif %}</h2>
+      <p class="muted">
+        Run ID: <b>{{ run_id }}</b>
+        {% if analyzed_at %} · {{ analyzed_at }}{% endif %}
+        <span id="statusChip" class="status-chip {% if summary_rows|length > 0 %}status-done{% else %}status-ready{% endif %}">
+          {% if summary_rows|length > 0 %}DONE{% else %}READY{% endif %}
+        </span>
+      </p>
 
       <div class="actions">
+        {% if summary_rows|length > 0 %}
         <a class="btn" href="/download/{{ run_id }}/excel">Download Excel</a>
         <a class="btn2" href="/download/{{ run_id }}/qc">Download QC</a>
+        {% else %}
+        <button class="btn" type="button" disabled>Excel (after done)</button>
+        <button class="btn2" type="button" disabled>QC (after done)</button>
+        {% endif %}
         <a class="btn3" href="/">New analysis</a>
       </div>
 
-      <div id="progressBox" class="box" style="display:none;">
+      <div id="progressBox" class="box" style="display:{% if summary_rows|length > 0 %}none{% else %}block{% endif %};">
         <div class="barWrap"><div id="bar" class="bar" style="width:0%"></div></div>
         <p class="small"><b id="pct">0%</b> · <span id="cur">waiting...</span></p>
         <p class="small">Elapsed: <span id="elapsed">0s</span></p>
@@ -38,24 +49,21 @@
                   <th>count</th>
                   <th>mean</th>
                   <th>std</th>
-                  <th>median</th>
-                  <th>iqr</th>
-                  <th>min</th>
-                  <th>max</th>
                   <th>sem</th>
                 </tr>
               </thead>
               <tbody>
+                {% if summary_rows|length == 0 %}
+                <tr>
+                  <td colspan="5" class="muted">분석이 진행 중입니다. 완료되면 자동으로 결과가 표시됩니다.</td>
+                </tr>
+                {% endif %}
                 {% for r in summary_rows %}
                 <tr>
                   <td class="mono">{{ r.group }}</td>
                   <td>{{ r.count }}</td>
                   <td>{{ r.mean }}</td>
                   <td>{{ r.std }}</td>
-                  <td>{{ r.median }}</td>
-                  <td>{{ r.iqr }}</td>
-                  <td>{{ r.min }}</td>
-                  <td>{{ r.max }}</td>
                   <td>{{ r.sem }}</td>
                 </tr>
                 {% endfor %}
@@ -78,13 +86,18 @@
                 </tr>
               </thead>
               <tbody>
+                {% if stats_rows|length == 0 %}
+                <tr>
+                  <td colspan="5" class="muted">통계는 분석 완료 후 표시됩니다.</td>
+                </tr>
+                {% endif %}
                 {% for r in stats_rows %}
                 <tr>
                   <td class="mono">{{ r.comparison }}</td>
                   <td>{{ r.t }}</td>
                   <td>{{ r.df }}</td>
                   <td>{{ r.p_value }}</td>
-                  <td>{{ r.star }}</td>
+                  <td>{{ r.sig }}</td>
                 </tr>
                 {% endfor %}
               </tbody>
@@ -97,7 +110,10 @@
       <div class="panel" style="margin-top:14px;">
         <div class="panel-title">Plots</div>
         <div class="grid-2">
-          {% for p in plot_urls[:3] %}
+          {% if plot_urls|length == 0 %}
+          <div class="small-note">플롯은 분석 완료 후 생성됩니다.</div>
+          {% endif %}
+          {% for p in plot_urls %}
           <div class="card">
             <img src="{{ p }}" alt="plot" style="width:100%; height:auto;">
           </div>
@@ -110,39 +126,97 @@
   <!-- Module 5: 진행 상태 폴링 -->
   <script>
     const hasResults = {{ 'true' if summary_rows|length > 0 else 'false' }};
+    const runId = "{{ run_id }}";
+    let startRequested = false;
     const progressBox = document.getElementById("progressBox");
     const pct = document.getElementById("pct");
     const bar = document.getElementById("bar");
     const cur = document.getElementById("cur");
     const elapsed = document.getElementById("elapsed");
+    const pageTitle = document.getElementById("pageTitle");
+    const statusChip = document.getElementById("statusChip");
+
+    function setStatus(status, label){
+      if (statusChip) {
+        statusChip.textContent = label;
+        statusChip.classList.remove("status-ready", "status-running", "status-done", "status-error", "status-canceled");
+        statusChip.classList.add(`status-${status}`);
+      }
+      if (pageTitle && status === "running") pageTitle.textContent = "Analysis running";
+      if (pageTitle && status === "done") pageTitle.textContent = "Analysis complete";
+      if (pageTitle && status === "error") pageTitle.textContent = "Analysis failed";
+      if (pageTitle && status === "canceled") pageTitle.textContent = "Analysis canceled";
+    }
+
     function fmtSec(s){
       const sec = Math.max(0, Math.floor(s || 0));
       const m = Math.floor(sec / 60);
       const r = sec % 60;
       return m > 0 ? `${m}m ${r}s` : `${r}s`;
     }
+
+    async function startIfNeeded(){
+      if (hasResults || startRequested) return;
+      startRequested = true;
+      try {
+        await fetch(`/run/${runId}/analyze`, { method: "POST" });
+      } catch (e) {
+        setStatus("error", "START FAIL");
+        cur.innerText = "Failed to start analysis";
+      }
+    }
+
     async function poll(){
-      const r = await fetch(`/status/{{ run_id }}`);
-      const d = await r.json();
-      if(!d.ok) return;
-      if(d.status === "running"){
+      try {
+        const r = await fetch(`/status/${runId}`, { cache: "no-store" });
+        const d = await r.json();
+        if(!d.ok){
+          setTimeout(poll, 700);
+          return;
+        }
+
+        if(d.status === "ready"){
+          progressBox.style.display = "block";
+          bar.style.width = "0%";
+          pct.innerText = "0%";
+          cur.innerText = "Queued...";
+          elapsed.innerText = fmtSec(d.elapsed_sec);
+          setStatus("ready", "READY");
+          await startIfNeeded();
+        }
+
+        if(d.status === "running"){
+          progressBox.style.display = "block";
+          const p = Math.round((d.progress || 0) * 100);
+          bar.style.width = p + "%";
+          pct.innerText = p + "%";
+          cur.innerText = d.current || "";
+          elapsed.innerText = fmtSec(d.elapsed_sec);
+          setStatus("running", "RUNNING");
+        }
+
+        if(d.status === "done"){
+          setStatus("done", "DONE");
+          if(!hasResults){
+            window.location.reload();
+            return;
+          }
+        }
+
+        if(d.status === "error" || d.status === "canceled"){
+          progressBox.style.display = "block";
+          cur.innerText = d.current || d.status;
+          setStatus(d.status, d.status.toUpperCase());
+        }
+      } catch (e) {
         progressBox.style.display = "block";
-        const p = Math.round((d.progress || 0) * 100);
-        bar.style.width = p + "%";
-        pct.innerText = p + "%";
-        cur.innerText = d.current || "";
-        elapsed.innerText = fmtSec(d.elapsed_sec);
-      }
-      if(d.status === "done" && !hasResults){
-        window.location.reload();
-        return;
-      }
-      if(d.status === "error" || d.status === "canceled"){
-        progressBox.style.display = "block";
-        cur.innerText = d.current || d.status;
+        cur.innerText = "Polling error";
+        setStatus("error", "ERROR");
       }
       setTimeout(poll, 600);
     }
+
+    startIfNeeded();
     poll();
   </script>
 </body>

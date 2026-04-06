@@ -26,7 +26,7 @@ except Exception as e:  # pragma: no cover
     raise ImportError("openpyxl is required for Excel export") from e
 
 
-CODE_VERSION = "reporting_v3_auto_mode_other"
+CODE_VERSION = "reporting_v4_lab_formula_compat"
 
 #### Module 1: 라벨/정렬 기준
 # 그룹 표준 라벨과 정렬 인덱스 정의
@@ -99,6 +99,16 @@ def _canonical_group(name: str) -> str:
     if low_compact in wt_map:
         return wt_map[low_compact]
 
+    # 숫자 접미형 라벨(예: Levodopa10, control2)도 표준 그룹으로 통일
+    if re.fullmatch(r"(levo|levodopa|ldopa)\d+", low_compact):
+        return "Levodopa"
+    if re.fullmatch(r"(control|ctrl)\d+", low_compact):
+        return "Control"
+    if re.fullmatch(r"(treat|treatment)\d+", low_compact):
+        return "Treatment"
+    if re.fullmatch(r"6ohda\d+", low_compact):
+        return "6-OHDA"
+
     # E.V 계열 표기 통일
     if low_compact in ("ev", "e.v", "e.v.", "vehicle", "emptyvector"):
         return "E.V"
@@ -164,7 +174,7 @@ def _star(p: float) -> str:
     return ""
 
 
-def _welch_ttest(a: np.ndarray, b: np.ndarray) -> Tuple[float, float, float]:
+def _ttest_equalvar(a: np.ndarray, b: np.ndarray) -> Tuple[float, float, float]:
     if scipy_stats is None:
         raise RuntimeError("scipy is required for p-value calculation. Please install scipy.")
 
@@ -175,21 +185,9 @@ def _welch_ttest(a: np.ndarray, b: np.ndarray) -> Tuple[float, float, float]:
     if len(a) < 2 or len(b) < 2:
         return np.nan, np.nan, np.nan
 
-    ma, mb = a.mean(), b.mean()
-    va, vb = a.var(ddof=1), b.var(ddof=1)
-    na, nb = len(a), len(b)
-
-    se = math.sqrt(va / na + vb / nb)
-    if se == 0:
-        return np.nan, np.nan, np.nan
-
-    t = (ma - mb) / se
-    df_num = (va / na + vb / nb) ** 2
-    df_den = ((va / na) ** 2) / (na - 1) + ((vb / nb) ** 2) / (nb - 1)
-    df = df_num / (df_den + 1e-12)
-
-    p = 2 * scipy_stats.t.sf(abs(t), df)
-    return float(t), float(df), float(p)
+    t, p = scipy_stats.ttest_ind(a, b, equal_var=True)
+    df = float(len(a) + len(b) - 2)
+    return float(t), df, float(p)
 
 
 def detect_mode(present_groups: List[str]) -> str:
@@ -201,29 +199,70 @@ def detect_mode(present_groups: List[str]) -> str:
     return "wt"
 
 
-def baseline_of(group: str, mode: str) -> Optional[str]:
-    """그룹별 baseline 라벨 결정"""
+def baseline_of(group: str, mode: str, present_groups: Optional[set[str]] = None) -> Optional[str]:
+    """그룹별 baseline(손상군) 라벨 결정"""
     g = group
+    gset = present_groups or set()
 
     if mode == "rnai":
-        if g in ("E.V", "E.V(L)", "E.V(Treat)"):
-            return "E.V(6)"
-        if g in ("daf-16", "daf-16(L)", "daf-16(Treat)"):
-            return "daf-16(6)"
-        # RNAi 모드에서 WT 그룹이 섞여도 WT baseline 유지
-        if g in ("Control", "Levodopa", "Treatment") or (g not in ORDERED_LABELS and not g.startswith("E.V") and not g.startswith("daf-16")):
+        if g.startswith("E.V"):
+            if "E.V(6)" in gset:
+                return "E.V(6)"
+            if "6-OHDA" in gset:
+                return "6-OHDA"
+            return None
+        if g.startswith("daf-16"):
+            if "daf-16(6)" in gset:
+                return "daf-16(6)"
+            if "6-OHDA" in gset:
+                return "6-OHDA"
+            return None
+        if "6-OHDA" in gset:
             return "6-OHDA"
+        if "E.V(6)" in gset:
+            return "E.V(6)"
+        if "daf-16(6)" in gset:
+            return "daf-16(6)"
         return None
 
     # WT 모드
-    if g in ("Control", "Levodopa", "Treatment"):
-        return "6-OHDA"
-
-    # 커스텀 그룹도 WT baseline 포함
-    if g not in ORDERED_LABELS:
+    if g != "6-OHDA":
+        if gset and "6-OHDA" not in gset:
+            return None
         return "6-OHDA"
 
     return None
+
+
+def control_of(group: str, mode: str, present_groups: Optional[set[str]] = None) -> Optional[str]:
+    """그룹별 control(정상군) 라벨 결정"""
+    g = group
+    gset = present_groups or set()
+
+    if mode == "rnai":
+        if g.startswith("E.V"):
+            if "E.V" in gset:
+                return "E.V"
+            if "Control" in gset:
+                return "Control"
+            return None
+        if g.startswith("daf-16"):
+            if "daf-16" in gset:
+                return "daf-16"
+            if "Control" in gset:
+                return "Control"
+            return None
+        if "Control" in gset:
+            return "Control"
+        if "E.V" in gset:
+            return "E.V"
+        if "daf-16" in gset:
+            return "daf-16"
+        return None
+
+    if gset and "Control" not in gset:
+        return None
+    return "Control"
 
 
 #### Module 5: 요약/비교 테이블
@@ -237,45 +276,16 @@ def _summary_table(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _build_comparisons(present_groups: List[str], mode: str) -> List[Tuple[str, str, str]]:
-    """WT는 6-OHDA 기준 비교, RNAi는 E.V vs daf-16 비교만 생성"""
+    """각 그룹을 해당 baseline(손상군)과 비교"""
     gset = set(present_groups)
     comps: List[Tuple[str, str, str]] = []
-
-    if mode == "wt":
-        # WT baseline 존재해야 함
-        if "6-OHDA" in gset:
-            # 고정 3개
-            for a in ("Control", "Levodopa", "Treatment"):
-                if a in gset:
-                    comps.append((f"{a} vs 6-OHDA", a, "6-OHDA"))
-            # Other 커스텀 그룹도 전부 6-OHDA 대비 p-value 뽑기
-            for a in sorted(gset, key=_group_sort_key):
-                if a in ORDERED_LABELS:
-                    continue
-                # RNAi 라벨은 제외
-                if str(a).startswith("E.V") or str(a).startswith("daf-16"):
-                    continue
-                if a != "6-OHDA":
-                    comps.append((f"{a} vs 6-OHDA", a, "6-OHDA"))
-        return comps
-
-    # RNAi 모드: E.V vs daf-16만 비교
-    pairs = [
-        ("E.V", "daf-16"),
-        ("E.V(6)", "daf-16(6)"),
-        ("E.V(L)", "daf-16(L)"),
-        ("E.V(Treat)", "daf-16(Treat)"),
-    ]
-    for a, b in pairs:
-        if a in gset and b in gset:
-            comps.append((f"{a} vs {b}", a, b))
-
-    # RNAi 모드에서 WT 그룹이 함께 있으면 WT 비교도 추가
-    if "6-OHDA" in gset:
-        for a in ("Control", "Levodopa", "Treatment"):
-            if a in gset:
-                comps.append((f"{a} vs 6-OHDA", a, "6-OHDA"))
-
+    for a in sorted(gset, key=_group_sort_key):
+        b = baseline_of(a, mode, gset)
+        if not b or a == b:
+            continue
+        if b not in gset:
+            continue
+        comps.append((f"{a} vs {b}", a, b))
     return comps
 
 
@@ -289,7 +299,7 @@ def _stats_table(df: pd.DataFrame, mode: str) -> pd.DataFrame:
         arr_b = df.loc[df["group"] == b, "corrected_intensity"].values
         if np.isfinite(arr_a).sum() < 2 or np.isfinite(arr_b).sum() < 2:
             continue
-        t, dfree, p = _welch_ttest(arr_a, arr_b)
+        t, dfree, p = _ttest_equalvar(arr_a, arr_b)
         rows.append({
             "comparison": name,
             "group_a": a,
@@ -309,23 +319,8 @@ def _baseline_p_map(stats_df: pd.DataFrame, present_groups: List[str], mode: str
     p_map: Dict[str, float] = {}
     if stats_df is None or stats_df.empty:
         return p_map
+    gset = set(present_groups)
 
-    if mode == "wt":
-        # WT: stats_df 자체가 이미 (X vs 6-OHDA)로 구성됨
-        for r in stats_df.to_dict("records"):
-            a = r.get("group_a")
-            b = r.get("group_b")
-            p = r.get("p_value")
-            if not (isinstance(a, str) and isinstance(b, str)):
-                continue
-            if p is None or not np.isfinite(p):
-                continue
-            base = baseline_of(a, mode)
-            if base and b == base:
-                p_map[a] = float(p)
-        return p_map
-
-    # RNAi: E.V(X) vs daf-16(X) p-value를 daf-16(X)에 매핑
     for r in stats_df.to_dict("records"):
         a = r.get("group_a")
         b = r.get("group_b")
@@ -334,24 +329,54 @@ def _baseline_p_map(stats_df: pd.DataFrame, present_groups: List[str], mode: str
             continue
         if p is None or not np.isfinite(p):
             continue
-        if a.startswith("E.V") and b.startswith("daf-16"):
-            p_map[b] = float(p)
-        elif a.startswith("daf-16") and b.startswith("E.V"):
-            p_map[a] = float(p)
-
-    # RNAi 모드에서 WT 비교도 포함했다면 WT 라벨에 p-value 매핑
-    for r in stats_df.to_dict("records"):
-        a = r.get("group_a")
-        b = r.get("group_b")
-        p = r.get("p_value")
-        if not (isinstance(a, str) and isinstance(b, str)):
-            continue
-        if p is None or not np.isfinite(p):
-            continue
-        if b == "6-OHDA" and a in ("Control", "Levodopa", "Treatment"):
+        base = baseline_of(a, mode, gset)
+        if base and b == base:
             p_map[a] = float(p)
 
     return p_map
+
+
+def _percent_of_control_table(summary: pd.DataFrame, mode: str) -> pd.DataFrame:
+    """워크북의 '백분율(%)'과 동일하게 control 평균 대비 % 계산"""
+    if summary is None or summary.empty:
+        return pd.DataFrame(columns=["group", "control_group", "baseline_group", "PercentOfControl"])
+
+    summ = summary.set_index("group")
+    gset = set(summary["group"].tolist())
+    rows: List[Dict[str, object]] = []
+    for g in summary["group"].tolist():
+        ctrl = control_of(g, mode, gset)
+        base = baseline_of(g, mode, gset)
+        mean = float(summ.loc[g, "mean"])
+
+        if ctrl and ctrl in summ.index:
+            mean_ctrl = float(summ.loc[ctrl, "mean"])
+            pct = (mean / mean_ctrl * 100.0) if mean_ctrl != 0 else np.nan
+        else:
+            pct = np.nan
+
+        rows.append({
+            "group": g,
+            "control_group": ctrl,
+            "baseline_group": base,
+            "PercentOfControl": pct,
+        })
+    return pd.DataFrame(rows)
+
+
+def _ev_reference_table(summary: pd.DataFrame) -> pd.DataFrame:
+    """워크북 마지막 'E.V 기준'처럼 E.V 평균 대비 % 계산"""
+    if summary is None or summary.empty or "E.V" not in set(summary["group"].tolist()):
+        return pd.DataFrame(columns=["group", "PercentVsEV"])
+
+    summ = summary.set_index("group")
+    ev_mean = float(summ.loc["E.V", "mean"])
+    rows: List[Dict[str, object]] = []
+    for g in summary["group"].tolist():
+        mean = float(summ.loc[g, "mean"])
+        pct = (mean / ev_mean * 100.0) if ev_mean != 0 else np.nan
+        rows.append({"group": g, "PercentVsEV": pct})
+    return pd.DataFrame(rows)
 
 
 def _recovery_tables(summary: pd.DataFrame, mode: str) -> Tuple[pd.DataFrame, pd.DataFrame]:
@@ -427,6 +452,75 @@ def _recovery_tables(summary: pd.DataFrame, mode: str) -> Tuple[pd.DataFrame, pd
 
 #### Module 6: 플롯 생성
 # 박스플롯, 바플롯, 회복률 플롯 저장
+def _group_color(group: str) -> str:
+    g = str(group)
+    if g in ("Control", "E.V", "daf-16"):
+        return "#4E79A7"
+    if g in ("6-OHDA", "E.V(6)", "daf-16(6)"):
+        return "#E15759"
+    if g in ("Levodopa", "E.V(L)", "daf-16(L)"):
+        return "#59A14F"
+    if g in ("Treatment", "E.V(Treat)", "daf-16(Treat)"):
+        return "#F28E2B"
+    return "#76B7B2"
+
+
+def _save_percent_bar(
+    labels: List[str],
+    values: List[float],
+    out_path: Path,
+    title: str,
+    groups: Optional[List[str]] = None,
+    errors: Optional[List[float]] = None,
+    p_map: Optional[Dict[str, float]] = None,
+) -> None:
+    fig, ax = plt.subplots(figsize=(max(6.2, len(labels) * 1.05), 4.4))
+    x = np.arange(len(labels))
+
+    if len(labels) > 0:
+        groups = groups or labels
+        colors = [_group_color(g) for g in groups]
+        yerr = errors if errors is not None and len(errors) == len(values) else None
+        ax.bar(x, values, yerr=yerr, capsize=4, color=colors, edgecolor="#2A2A2A", linewidth=0.5)
+        ax.set_xticks(x)
+        ax.set_xticklabels(labels, rotation=20, ha="right")
+        ax.axhline(100, color="#666666", linestyle="--", linewidth=1.0, alpha=0.7)
+
+        tops = []
+        for i, v in enumerate(values):
+            if not np.isfinite(v):
+                continue
+            e = 0.0
+            if yerr is not None and i < len(yerr) and np.isfinite(yerr[i]):
+                e = float(yerr[i])
+            tops.append(float(v) + e)
+        vmax = max(tops) if tops else 100.0
+        ypad = max(2.0, vmax * 0.04)
+        upper = max(110.0, vmax + ypad * 2.2)
+        ax.set_ylim(0, upper)
+
+        if p_map:
+            for i, g in enumerate(groups):
+                p = p_map.get(g, np.nan)
+                st = _star(p)
+                if not (np.isfinite(p) and p <= 0.05 and st):
+                    continue
+                v = float(values[i]) if i < len(values) else 0.0
+                e = 0.0
+                if yerr is not None and i < len(yerr) and np.isfinite(yerr[i]):
+                    e = float(yerr[i])
+                ax.text(i, v + e + ypad, st, ha="center", va="bottom", fontsize=12)
+    else:
+        ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
+        ax.set_xticks([])
+
+    ax.set_ylabel("Percent (%)")
+    ax.set_title(title)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=250)
+    plt.close(fig)
+
+
 def _save_plots(
     df: pd.DataFrame,
     summary: pd.DataFrame,
@@ -438,6 +532,151 @@ def _save_plots(
 ) -> Dict[str, str]:
     _ensure_dir(out_dir)
     present = df["group"].unique().tolist()
+
+    # RNAi 모드: 기존 박스플롯 + 랩실 계산식 3개 퍼센트 그래프
+    # 1) E.V set (% of E.V), 2) daf-16 set (% of daf-16), 3) 8-group (% vs E.V)
+    if mode == "rnai":
+        # RNAi에서도 원래 보이던 분포 박스플롯 유지
+        groups = [g for g in ORDERED_LABELS if g in present]
+        groups += [g for g in sorted(present, key=_group_sort_key) if g not in groups]
+        data = [df.loc[df["group"] == g, "corrected_intensity"].dropna().values for g in groups]
+        baseline_p = _baseline_p_map(stats_df, present, mode)
+
+        fig, ax = plt.subplots(figsize=(max(7, len(groups) * 1.05), 4.8))
+        bp = ax.boxplot(data, labels=groups, showfliers=True, patch_artist=True)
+        for patch, g in zip(bp["boxes"], groups):
+            patch.set_facecolor(_group_color(g))
+            patch.set_alpha(0.35)
+            patch.set_edgecolor("#2A2A2A")
+        for i, vals in enumerate(data, start=1):
+            if len(vals) == 0:
+                continue
+            jitter = (np.random.rand(len(vals)) - 0.5) * 0.25
+            ax.scatter(
+                np.full_like(vals, i, dtype=float) + jitter,
+                vals,
+                s=11,
+                color=_group_color(groups[i - 1]),
+                alpha=0.8,
+            )
+        ax.set_ylabel("corrected_intensity")
+        ax.set_title("Corrected intensity by group")
+        ax.tick_params(axis="x", rotation=25)
+        fig.tight_layout()
+        p_box = out_dir / "boxplot.png"
+        fig.savefig(p_box, dpi=250)
+        plt.close(fig)
+
+        summ = summary.set_index("group")
+        gset = set(summary["group"].tolist())
+        pct_map: Dict[str, float] = {}
+        pct_sem_map: Dict[str, float] = {}
+        ev_map: Dict[str, float] = {}
+        ev_sem_map: Dict[str, float] = {}
+
+        ev_mean = float(summ.loc["E.V", "mean"]) if "E.V" in summ.index else np.nan
+        for g in summary["group"].tolist():
+            mean = float(summ.loc[g, "mean"])
+            sem = float(summ.loc[g, "sem"]) if np.isfinite(summ.loc[g, "sem"]) else np.nan
+
+            ctrl = control_of(g, mode, gset)
+            if ctrl and ctrl in summ.index:
+                ctrl_mean = float(summ.loc[ctrl, "mean"])
+                if ctrl_mean != 0:
+                    pct_map[g] = mean / ctrl_mean * 100.0
+                    pct_sem_map[g] = sem / ctrl_mean * 100.0 if np.isfinite(sem) else np.nan
+
+            if np.isfinite(ev_mean) and ev_mean != 0:
+                ev_map[g] = mean / ev_mean * 100.0
+                ev_sem_map[g] = sem / ev_mean * 100.0 if np.isfinite(sem) else np.nan
+
+        def _series(
+            order: List[Tuple[str, str]],
+            value_map: Dict[str, float],
+            sem_map: Dict[str, float],
+        ) -> Tuple[List[str], List[float], List[float], List[str]]:
+            labels: List[str] = []
+            values: List[float] = []
+            sems: List[float] = []
+            keys: List[str] = []
+            for disp, key in order:
+                if key in value_map and np.isfinite(value_map[key]):
+                    labels.append(disp)
+                    values.append(float(value_map[key]))
+                    semv = sem_map.get(key, np.nan)
+                    sems.append(float(semv) if np.isfinite(semv) else np.nan)
+                    keys.append(key)
+            return labels, values, sems, keys
+
+        ev_order = [
+            ("control", "E.V"),
+            ("6-OHDA", "E.V(6)"),
+            ("L-DOPA", "E.V(L)"),
+            ("Treatment", "E.V(Treat)"),
+        ]
+        daf_order = [
+            ("control", "daf-16"),
+            ("6-OHDA", "daf-16(6)"),
+            ("L-DOPA", "daf-16(L)"),
+            ("Treatment", "daf-16(Treat)"),
+        ]
+        all8_order = [
+            ("E.V", "E.V"),
+            ("6-OHDA(E.V)", "E.V(6)"),
+            ("L-DOPA(E.V)", "E.V(L)"),
+            ("Treatment(E.V)", "E.V(Treat)"),
+            ("RNAi daf-16", "daf-16"),
+            ("6-OHDA(RNAi daf-16)", "daf-16(6)"),
+            ("L-DOPA(RNAi daf-16)", "daf-16(L)"),
+            ("Treatment(RNAi daf-16)", "daf-16(Treat)"),
+        ]
+
+        labels_ev, vals_ev, sem_ev, keys_ev = _series(ev_order, pct_map, pct_sem_map)
+        labels_daf, vals_daf, sem_daf, keys_daf = _series(daf_order, pct_map, pct_sem_map)
+        labels_8, vals_8, sem_8, keys_8 = _series(all8_order, ev_map, ev_sem_map)
+
+        p_ev = out_dir / "bar_rnai_ev_set.png"
+        p_daf = out_dir / "bar_rnai_daf_set.png"
+        p_8 = out_dir / "bar_rnai_8group_evref.png"
+
+        _save_percent_bar(
+            labels_ev,
+            vals_ev,
+            p_ev,
+            "RNAi PD - neuron (E.V set)",
+            groups=keys_ev,
+            errors=sem_ev,
+            p_map=baseline_p,
+        )
+        _save_percent_bar(
+            labels_daf,
+            vals_daf,
+            p_daf,
+            "RNAi PD - neuron (daf-16 set)",
+            groups=keys_daf,
+            errors=sem_daf,
+            p_map=baseline_p,
+        )
+        _save_percent_bar(
+            labels_8,
+            vals_8,
+            p_8,
+            "RNAi PD - neuron (E.V vs RNAi daf-16)",
+            groups=keys_8,
+            errors=sem_8,
+            p_map=baseline_p,
+        )
+
+        # report 시트 A/H 배치 키에 4개 플롯 연결
+        return {
+            "boxplot": str(p_box),
+            "bar_fluorescence": str(p_ev),
+            "bar_recovery_wt": str(p_daf),
+            "bar_recovery_rnai": str(p_8),
+            "bar_rnai_ev_set": str(p_ev),
+            "bar_rnai_daf_set": str(p_daf),
+            "bar_rnai_8group_evref": str(p_8),
+        }
 
     # 고정 라벨 우선 정렬 후 Other 추가
     groups = [g for g in ORDERED_LABELS if g in present]
@@ -638,13 +877,10 @@ def _write_excel(
         "1) head_minus_bg = head_intden - bg_intden\n"
         "2) corrected_intensity = head_minus_bg\n"
         "3) mean/std/se are computed in Python (Excel version independent)\n"
-        "4) Welch t-test p-values computed in Python\n"
+        "4) Student t-test (equal variance) p-values computed in Python\n"
         "5) Significance: * p<0.05, ** p<0.01, *** p<0.001\n"
-        "6) WT RecoveryFrom6 = (mean(group)-mean(6-OHDA)) / (mean(Control)-mean(6-OHDA)) * 100\n"
-        "7) RNAi Recovery\n"
-        "   - EV: (mean(E.V(X))-mean(E.V(6))) / (mean(E.V)-mean(E.V(6))) * 100\n"
-        "   - DAF: (mean(daf-16(X))-mean(daf-16(6))) / (mean(daf-16)-mean(daf-16(6))) * 100\n"
-        "   - KD_effect = Recovery_DAF - Recovery_EV\n"
+        "6) PercentOfControl = mean(group) / mean(control_group) * 100\n"
+        "7) E.V reference = mean(group) / mean(E.V) * 100 (if E.V exists)\n"
     )
     wsr["A1"] = guide
     wsr["A1"].alignment = wrap
@@ -675,7 +911,7 @@ def _write_excel(
         wsr.cell(row=i, column=5, value=float(r.get("sem")) if pd.notna(r.get("sem")) else "")
 
     # Stats
-    wsr["H14"] = "Stats (Welch t-test)"
+    wsr["H14"] = "Stats (Student t-test, equal variance)"
     wsr["H14"].font = header_font
     stats_headers = ["comparison", "group_a", "group_b", "t", "df", "p_value", "sig", "n_a", "n_b"]
     for j, h in enumerate(stats_headers, start=8):
@@ -697,39 +933,43 @@ def _write_excel(
             wsr.cell(row=i, column=15, value=int(r.get("n_a")) if pd.notna(r.get("n_a")) else "")
             wsr.cell(row=i, column=16, value=int(r.get("n_b")) if pd.notna(r.get("n_b")) else "")
 
-    # WT Recovery
-    wsr["A34"] = "WT Recovery (Control=100, 6-OHDA=0)"
+    # Percent of control table (lab workbook style)
+    pct_ctrl = _percent_of_control_table(summary, mode)
+    wsr["A34"] = "Percent of control (%)"
     wsr["A34"].font = header_font
-    rec_headers = ["group", "PercentOfControl", "RecoveryFrom6"]
-    for j, h in enumerate(rec_headers, start=1):
+    pct_headers = ["group", "control_group", "baseline_group", "PercentOfControl"]
+    for j, h in enumerate(pct_headers, start=1):
         cell = wsr.cell(row=35, column=j, value=h)
         cell.font = header_font
         cell.fill = header_fill
 
-    if wt_recovery is not None and not wt_recovery.empty:
-        wt2 = wt_recovery.copy()
-        wt2["sort_key"] = wt2["group"].map(lambda x: _group_sort_key(str(x)))
-        wt2 = wt2.sort_values("sort_key").drop(columns=["sort_key"]).reset_index(drop=True)
-        for i, r in enumerate(wt2.to_dict("records"), start=36):
+    if pct_ctrl is not None and not pct_ctrl.empty:
+        pct2 = pct_ctrl.copy()
+        pct2["sort_key"] = pct2["group"].map(lambda x: _group_sort_key(str(x)))
+        pct2 = pct2.sort_values("sort_key").drop(columns=["sort_key"]).reset_index(drop=True)
+        for i, r in enumerate(pct2.to_dict("records"), start=36):
             wsr.cell(row=i, column=1, value=r.get("group"))
-            wsr.cell(row=i, column=2, value=float(r.get("PercentOfControl")) if pd.notna(r.get("PercentOfControl")) else "")
-            wsr.cell(row=i, column=3, value=float(r.get("RecoveryFrom6")) if pd.notna(r.get("RecoveryFrom6")) else "")
+            wsr.cell(row=i, column=2, value=r.get("control_group"))
+            wsr.cell(row=i, column=3, value=r.get("baseline_group"))
+            wsr.cell(row=i, column=4, value=float(r.get("PercentOfControl")) if pd.notna(r.get("PercentOfControl")) else "")
 
-    # RNAi Recovery
-    wsr["H34"] = "RNAi Recovery"
+    # E.V reference table (if E.V exists)
+    ev_ref = _ev_reference_table(summary)
+    wsr["H34"] = "E.V reference (%)"
     wsr["H34"].font = header_font
-    rn_headers = ["condition", "Recovery_EV", "Recovery_DAF", "KD_effect"]
-    for j, h in enumerate(rn_headers, start=8):
+    ev_headers = ["group", "PercentVsEV"]
+    for j, h in enumerate(ev_headers, start=8):
         cell = wsr.cell(row=35, column=j, value=h)
         cell.font = header_font
         cell.fill = header_fill
 
-    if rnai_recovery is not None and not rnai_recovery.empty:
-        for i, r in enumerate(rnai_recovery.to_dict("records"), start=36):
-            wsr.cell(row=i, column=8, value=r.get("condition"))
-            wsr.cell(row=i, column=9, value=float(r.get("Recovery_EV")) if pd.notna(r.get("Recovery_EV")) else "")
-            wsr.cell(row=i, column=10, value=float(r.get("Recovery_DAF")) if pd.notna(r.get("Recovery_DAF")) else "")
-            wsr.cell(row=i, column=11, value=float(r.get("KD_effect")) if pd.notna(r.get("KD_effect")) else "")
+    if ev_ref is not None and not ev_ref.empty:
+        ev2 = ev_ref.copy()
+        ev2["sort_key"] = ev2["group"].map(lambda x: _group_sort_key(str(x)))
+        ev2 = ev2.sort_values("sort_key").drop(columns=["sort_key"]).reset_index(drop=True)
+        for i, r in enumerate(ev2.to_dict("records"), start=36):
+            wsr.cell(row=i, column=8, value=r.get("group"))
+            wsr.cell(row=i, column=9, value=float(r.get("PercentVsEV")) if pd.notna(r.get("PercentVsEV")) else "")
 
     # Plots
     row_img = 52
@@ -832,6 +1072,8 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
     summary = _summary_table(per)
     stats_df = _stats_table(per, mode)
     wt_recovery, rnai_recovery = _recovery_tables(summary, mode)
+    percent_control = _percent_of_control_table(summary, mode)
+    ev_reference = _ev_reference_table(summary)
 
     # output dirs
     out_dir = _unique_result_dir(out_root)
@@ -854,6 +1096,8 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
     stats_csv = qc_dir / "stats.csv"
     wt_csv = qc_dir / "recovery_wt.csv"
     rnai_csv = qc_dir / "recovery_rnai.csv"
+    pct_csv = qc_dir / "percent_control.csv"
+    ev_csv = qc_dir / "percent_vs_ev.csv"
 
     per_csv_df = per_image_xlsx.copy()
     per_csv_df["head_minus_bg"] = per_csv_df["head_intden"] - per_csv_df["bg_intden"]
@@ -862,6 +1106,8 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
     stats_df.to_csv(stats_csv, index=False)
     wt_recovery.to_csv(wt_csv, index=False)
     rnai_recovery.to_csv(rnai_csv, index=False)
+    percent_control.to_csv(pct_csv, index=False)
+    ev_reference.to_csv(ev_csv, index=False)
 
     meta = {
         "created_at": datetime.now().isoformat(timespec="seconds"),
@@ -897,9 +1143,6 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
             if p.is_file() and p.name != "qc.zip":
                 zf.write(p, arcname=f"qc/{p.relative_to(qc_dir)}")
 
-    if stats_df.empty:
-        raise ValueError("stats_df is empty; cannot display t-test results (need >=2 samples per group)")
-
     return {
         "out_dir": str(out_dir),
         "mode": mode,
@@ -910,4 +1153,6 @@ def make_report(df: pd.DataFrame, out_root: str, run_meta: dict) -> dict:
         "stats": stats_df,
         "recovery_wt": wt_recovery,
         "recovery_rnai": rnai_recovery,
+        "percent_control": percent_control,
+        "ev_reference": ev_reference,
     }

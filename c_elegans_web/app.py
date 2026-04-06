@@ -26,11 +26,26 @@ RESULTS_DIR = os.path.join(PROJECT_ROOT, "results")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(RESULTS_DIR, exist_ok=True)
+
+def _default_model_ckpt() -> str:
+    env_ckpt = os.environ.get("MODEL_CKPT", "").strip()
+    if env_ckpt:
+        return env_ckpt
+
+    candidates = [
+        os.path.join(PROJECT_ROOT, "outputs", "2st test", "outputs_unet", "best_unet.pt"),
+        os.path.join(PROJECT_ROOT, "outputs_unet", "best_unet.pt"),
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            return p
+    return candidates[0]
+
 MODEL_REGISTRY = {
-    "unet_best": "/Users/admin/c.elegans/outputs/2st test/outputs_unet/best_unet.pt",
+    "unet_best": _default_model_ckpt(),
 }
 DEFAULT_MODEL_KEY = "unet_best"
-DEFAULT_MODEL_CKPT = os.environ.get("MODEL_CKPT", MODEL_REGISTRY.get(DEFAULT_MODEL_KEY, ""))
+DEFAULT_MODEL_CKPT = MODEL_REGISTRY.get(DEFAULT_MODEL_KEY, "")
 
 #### Module 1: 앱/템플릿 설정
 # FastAPI 앱과 템플릿/정적 경로 등록
@@ -54,13 +69,19 @@ JOBS: Dict[str, Dict[str, object]] = {}
 #### Module 3: 경로/상태 유틸
 # run 디렉터리, 메타, 상태 관리
 def _safe_rel(p: str) -> str:
-    p = p.replace("\\", "/").lstrip("/")
-    p = p.replace("..", "")
-    return p
+    p = (p or "").replace("\\", "/").lstrip("/")
+    p = os.path.normpath(p)
+    if p in ("", ".", ".."):
+        return ""
+    if p.startswith("../") or os.path.isabs(p):
+        return ""
+    if re.match(r"^[A-Za-z]:", p):
+        return ""
+    return p.replace("\\", "/")
 
 def _is_hidden_name(rel_path: str) -> bool:
-    base = os.path.basename(rel_path)
-    return base.startswith(".") or base.startswith("._")
+    parts = [x for x in rel_path.replace("\\", "/").split("/") if x]
+    return any(part.startswith(".") or part.startswith("._") for part in parts)
 
 def _run_dir(run_id: str) -> str:
     d = os.path.join(UPLOAD_DIR, run_id)
@@ -205,30 +226,37 @@ def _apply_bulk(rows: List[Dict], query: str, mode: str, base: str, cond: str, d
 
 def _canonical_group(name: str) -> str:
     s = (name or "").strip()
+    if not s:
+        return s
+
     low = s.lower()
-    if low in ("control", "ctrl"):
+    norm = re.sub(r"\s+", "", low).replace(".", "")
+
+    if re.fullmatch(r"(control|ctrl)\d*", norm):
         return "Control"
-    if low in ("6-ohda", "6ohda", "6"):
+    if re.fullmatch(r"(6-?ohda|6ohda|6)\d*", norm):
         return "6-OHDA"
-    if low in ("levo", "levodopa", "ldopa"):
+    if re.fullmatch(r"(levo|levodopa|l-?dopa|ldopa)\d*", norm):
         return "Levodopa"
-    if low in ("treatment", "treat"):
+    if re.fullmatch(r"(treatment|treat|drug|t)\d*", norm):
         return "Treatment"
-    if low in ("e.v", "e.v.", "ev", "vehicle", "empty vector"):
+
+    if re.fullmatch(r"(ev|vehicle|emptyvector)\d*", norm):
         return "E.V"
-    if low in ("e.v(6)", "ev(6)"):
+    if re.fullmatch(r"ev(?:\(?6\)?|[_-]6)\d*", norm):
         return "E.V(6)"
-    if low in ("e.v(l)", "ev(l)"):
+    if re.fullmatch(r"ev(?:\(?l\)?|[_-]l|\(?ldopa\)?|[_-]ldopa|\(?levodopa\)?|[_-]levodopa)\d*", norm):
         return "E.V(L)"
-    if low in ("e.v(treat)", "ev(treat)"):
+    if re.fullmatch(r"ev(?:\(?treat(?:ment)?\)?|[_-]treat(?:ment)?|\(?drug\)?|[_-]drug|\(?t\)?|[_-]t)\d*", norm):
         return "E.V(Treat)"
-    if low in ("daf-16", "daf16", "daf_16"):
+
+    if re.fullmatch(r"(daf-?16|daf_16)\d*", norm):
         return "daf-16"
-    if low in ("daf-16(6)", "daf16(6)", "daf_16(6)"):
+    if re.fullmatch(r"(?:daf-?16|daf_16)(?:\(?6\)?|[_-]6)\d*", norm):
         return "daf-16(6)"
-    if low in ("daf-16(l)", "daf16(l)", "daf_16(l)"):
+    if re.fullmatch(r"(?:daf-?16|daf_16)(?:\(?l\)?|[_-]l|\(?ldopa\)?|[_-]ldopa|\(?levodopa\)?|[_-]levodopa)\d*", norm):
         return "daf-16(L)"
-    if low in ("daf-16(treat)", "daf16(treat)", "daf_16(treat)"):
+    if re.fullmatch(r"(?:daf-?16|daf_16)(?:\(?treat(?:ment)?\)?|[_-]treat(?:ment)?|\(?drug\)?|[_-]drug|\(?t\)?|[_-]t)\d*", norm):
         return "daf-16(Treat)"
     return s
 
@@ -249,12 +277,15 @@ async def upload_folder(request: Request, files: List[UploadFile] = File(...)):
     run_dir = _run_dir(run_id)
 
     rel_paths: List[str] = []
+    run_root = os.path.abspath(run_dir)
     for f in files:
         rel = _safe_rel(f.filename)
         if not rel or rel.endswith("/") or _is_hidden_name(rel):
             continue
 
-        out_path = os.path.join(run_dir, rel)
+        out_path = os.path.abspath(os.path.join(run_dir, rel))
+        if not out_path.startswith(run_root + os.sep):
+            continue
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         if os.path.isdir(out_path):
             continue
@@ -265,17 +296,25 @@ async def upload_folder(request: Request, files: List[UploadFile] = File(...)):
 
         rel_paths.append(rel)
 
-    rows, counts, ambiguous_groups = build_group_table(rel_paths)
+    rows, _, _ = build_group_table(rel_paths)
+    counts: Dict[str, int] = {}
+    ambiguous_groups = set()
     for r in rows:
-        r["group"] = _canonical_group(r.get("group"))
+        g = _canonical_group(r.get("group", ""))
+        r["group"] = g
+        counts[g] = counts.get(g, 0) + 1
+        r["ambiguous"] = "NO" if g in ORDER_IDX else "YES"
+        if r["ambiguous"] == "YES":
+            ambiguous_groups.add(g)
     _sort_rows_grouped(rows)
+    counts = dict(sorted(counts.items(), key=lambda kv: (ORDER_IDX.get(kv[0], 999), kv[0])))
 
     meta = {
         "run_id": run_id,
         "rel_paths": rel_paths,
         "rows": rows,
         "counts": counts,
-        "ambiguous_groups": ambiguous_groups,
+        "ambiguous_groups": sorted(ambiguous_groups),
         "settings": {
             "thresh": 0.5,
             "tile": 512,
@@ -289,7 +328,7 @@ async def upload_folder(request: Request, files: List[UploadFile] = File(...)):
             "mode": "direct",   # direct / compose
             "base": "EV",
             "cond": "TREAT",
-            "direct_label": "E.V(treat)",
+            "direct_label": "E.V(Treat)",
             "last_changed": 0,
         }
     }
@@ -399,6 +438,7 @@ async def apply_changes(request: Request, run_id: str):
 
     for r in rows:
         g = _canonical_group(r.get("group", ""))
+        r["group"] = g
         counts[g] = counts.get(g, 0) + 1
         r["ambiguous"] = "NO" if g in ORDER_IDX else "YES"
         if r["ambiguous"] == "YES":
@@ -474,12 +514,16 @@ def run_analyze(run_id: str):
         return RedirectResponse(url=f"/review/{run_id}", status_code=303)
 
     files = []
+    run_root = os.path.abspath(_run_dir(run_id))
     for r in rows:
         rel = r.get("rel_path") or r.get("filename")
         if not rel:
             continue
+        p = os.path.abspath(os.path.join(run_root, rel))
+        if not p.startswith(run_root + os.sep):
+            continue
         files.append({
-            "path": os.path.join(_run_dir(run_id), rel),
+            "path": p,
             "filename": r.get("filename") or os.path.basename(rel),
             "group": r.get("group") or "Control",
         })
@@ -525,6 +569,11 @@ def run_analyze(run_id: str):
                 progress_cb=progress_cb,
                 cancel_cb=cancel_cb,
             )
+            if quant_out.get("status") == "canceled":
+                st["status"] = "canceled"
+                st["current"] = "Canceled"
+                return
+
             per_df = quant_out.get("per_df")
             if per_df is None or per_df.empty:
                 st["status"] = "error"
@@ -554,7 +603,7 @@ def run_analyze(run_id: str):
 
             plot_urls = []
             plot_map = report.get("plot_paths", {})
-            for key in ("boxplot", "bar_fluorescence", "bar_recovery"):
+            for key in ("boxplot", "bar_fluorescence", "bar_recovery_wt", "bar_recovery_rnai"):
                 p = plot_map.get(key)
                 try:
                     rel = str(Path(p).relative_to(PROJECT_ROOT))
@@ -583,31 +632,6 @@ def run_analyze(run_id: str):
     threading.Thread(target=worker, daemon=True).start()
     return RedirectResponse(url=f"/result/{run_id}", status_code=303)
 
-    # build URLs for plots
-    plot_urls = []
-    for p in report.get("plot_paths", {}).values():
-        try:
-            rel = str(Path(p).relative_to(PROJECT_ROOT))
-        except Exception:
-            rel = ""
-        if rel:
-            plot_urls.append(f"/{rel.replace(os.sep, '/')}")
-
-    meta["result"] = {
-        "out_dir": report.get("out_dir"),
-        "xlsx_path": report.get("xlsx_path"),
-        "qc_zip_path": report.get("qc_zip_path"),
-        "plot_paths": report.get("plot_paths", {}),
-        "plot_urls": plot_urls,
-        "summary_table": report.get("summary").to_dict("records"),
-        "stats_table": report.get("stats").to_dict("records"),
-        "analyzed_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-    }
-    with open(mp, "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False, indent=2)
-
-    return RedirectResponse(url=f"/result/{run_id}", status_code=303)
-
 #### Module 8: 상태/다운로드 API
 # 진행 상태 및 결과 파일 다운로드
 @app.post("/run/{run_id}")
@@ -625,12 +649,16 @@ def run_analysis(run_id: str):
 
     rows = meta.get("rows", [])
     files = []
+    run_root = os.path.abspath(_run_dir(run_id))
     for r in rows:
         rel = r.get("rel_path") or r.get("filename")
         if not rel:
             continue
+        p = os.path.abspath(os.path.join(run_root, rel))
+        if not p.startswith(run_root + os.sep):
+            continue
         files.append({
-            "path": os.path.join(_run_dir(run_id), rel),
+            "path": p,
             "filename": r.get("filename") or os.path.basename(rel),
             "group": r.get("group") or "unknown",
         })

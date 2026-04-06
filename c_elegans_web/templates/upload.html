@@ -10,31 +10,40 @@
   <!-- Module 2: 업로드 카드 -->
   <div class="page">
   <div class="card">
-    <h1>C. elegans ROI Quant</h1>
-    <p class="muted">폴더를 선택하면 자동으로 다음 단계로 넘어가요 (Chrome 권장).</p>
+    <h1 class="title">Step 1) Folder upload</h1>
+    <p class="subtitle">실험 폴더를 선택한 뒤 업로드를 시작하세요. (Chrome 권장)</p>
 
-    <form id="f" action="/upload" method="post" enctype="multipart/form-data">
+    <form id="f" class="form" action="/upload" method="post" enctype="multipart/form-data">
       <label class="label">Select folder</label>
-      <input id="inp" type="file" name="files" webkitdirectory directory multiple>
-      <button id="btn" class="btn" type="submit">Upload</button>
+      <input id="inp" class="file-input" type="file" name="files" webkitdirectory directory multiple>
+      <p id="pickInfo" class="small-note">아직 선택된 파일이 없습니다.</p>
+      <button id="btn" class="btn-primary" type="submit" disabled>Start upload</button>
     </form>
 
-    <p class="hint">※ Safari는 폴더 업로드가 불안정할 수 있어요.</p>
+    <p class="hint">※ Safari는 폴더 업로드가 불안정할 수 있어요. Chrome 사용 권장.</p>
   </div>
   </div>
 
-<!-- Module 3: 자동 제출 -->
+<!-- Module 3: 업로드 상태 -->
 <script>
   const inp = document.getElementById("inp");
   const f = document.getElementById("f");
   const btn = document.getElementById("btn");
+  const pickInfo = document.getElementById("pickInfo");
 
   inp.addEventListener("change", () => {
     if (inp.files && inp.files.length > 0) {
+      btn.disabled = false;
+      pickInfo.innerText = `${inp.files.length} files selected`;
+    } else {
       btn.disabled = true;
-      btn.innerText = "Uploading...";
-      f.submit();
+      pickInfo.innerText = "아직 선택된 파일이 없습니다.";
     }
+  });
+
+  f.addEventListener("submit", () => {
+    btn.disabled = true;
+    btn.innerText = "Uploading...";
   });
 </script>
 </body>

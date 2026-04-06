@@ -44,8 +44,18 @@
               </div>
             {% endfor %}
           </div>
+          <div class="metrics">
+            <div class="metric">
+              <span class="metric-label">Total images</span>
+              <span class="metric-value">{{ rows|length }}</span>
+            </div>
+            <div class="metric">
+              <span class="metric-label">Ambiguous groups</span>
+              <span class="metric-value">{{ ambiguous_groups|length }}</span>
+            </div>
+          </div>
           <div class="small-note">
-            * Control 과 E.V 는 구분돼요. (합치지 않음)
+            * 라벨 파싱은 `control2`, `6ohda3`, `levodopa10`, `daf16_6` 형태도 자동 인식합니다.
           </div>
         </div>
 
@@ -125,6 +135,26 @@
             </div>
 
             <!-- Module 4: 테이블/액션 -->
+            <datalist id="groupPreset">
+              <option value="Control"></option>
+              <option value="6-OHDA"></option>
+              <option value="Levodopa"></option>
+              <option value="Treatment"></option>
+              <option value="E.V"></option>
+              <option value="E.V(6)"></option>
+              <option value="E.V(L)"></option>
+              <option value="E.V(Treat)"></option>
+              <option value="daf-16"></option>
+              <option value="daf-16(6)"></option>
+              <option value="daf-16(L)"></option>
+              <option value="daf-16(Treat)"></option>
+            </datalist>
+
+            <div class="table-toolbar">
+              <input id="rowSearch" class="input" placeholder="Search rows (filename / token / group)">
+              <span class="small-note inline">Visible <b id="visibleRows">{{ rows|length }}</b> / {{ rows|length }}</span>
+            </div>
+
             <div class="table-wrap">
               <table class="table">
                 <thead>
@@ -134,32 +164,38 @@
                     <th>token</th>
                     <th>group(수정)</th>
                     <th class="col-amb">ambiguous</th>
+                    <th>parse reason</th>
                   </tr>
                 </thead>
                 <tbody>
                   {% for r in rows %}
-                  <tr>
+                  <tr
+                    data-search="{{ (r.filename ~ ' ' ~ r.token ~ ' ' ~ r.group)|lower }}"
+                    class="{% if r.ambiguous == 'YES' %}row-warn{% endif %}"
+                  >
                     <td class="col-num">{{ loop.index }}</td>
                     <td class="mono">{{ r.filename }}</td>
                     <td class="mono">{{ r.token }}</td>
                     <td>
-                      <input class="input input-inline" name="group__{{ loop.index0 }}" value="{{ r.group }}">
+                      <input class="input input-inline group-input" list="groupPreset" name="group__{{ loop.index0 }}" value="{{ r.group }}">
                     </td>
                     <td class="col-amb">
                       <span class="badge {% if r.ambiguous == 'YES' %}badge-warn{% else %}badge-ok{% endif %}">
                         {{ r.ambiguous }}
                       </span>
                     </td>
+                    <td class="mono td-reason">{{ r.reason }}</td>
                   </tr>
                   {% endfor %}
                 </tbody>
               </table>
             </div>
 
-            <div class="actions">
-              <button class="btn-primary" type="submit" name="action" value="save">Save changes</button>
-              <button class="btn-secondary" type="submit" formaction="/run/{{ run_id }}/analyze">Run analysis</button>
+            <div class="actions sticky-actions">
+              <button id="saveBtn" class="btn-secondary" type="submit" name="action" value="save">Save changes</button>
+              <button id="runBtn" class="btn-primary" type="submit" name="action" value="run">Save + Run analysis</button>
               <a class="btn-ghost" href="/">Upload another folder</a>
+              <span id="dirtyFlag" class="dirty-flag" style="display:none;">Unsaved changes</span>
             </div>
 
           </form>
@@ -178,6 +214,51 @@
       other.style.display = (sel.value === "Other") ? "block" : "none";
     });
   }
+
+  const search = document.getElementById("rowSearch");
+  const visibleRows = document.getElementById("visibleRows");
+  const tableRows = Array.from(document.querySelectorAll("tbody tr[data-search]"));
+  const form = document.querySelector("form.form");
+  const dirtyFlag = document.getElementById("dirtyFlag");
+  const editable = Array.from(document.querySelectorAll("form.form input[name], form.form select[name]"));
+
+  function filterRows() {
+    const q = (search?.value || "").trim().toLowerCase();
+    let shown = 0;
+    tableRows.forEach((tr) => {
+      const blob = tr.getAttribute("data-search") || "";
+      const hit = !q || blob.includes(q);
+      tr.style.display = hit ? "" : "none";
+      if (hit) shown += 1;
+    });
+    if (visibleRows) visibleRows.textContent = String(shown);
+  }
+
+  if (search) {
+    search.addEventListener("input", filterRows);
+    filterRows();
+  }
+
+  let dirty = false;
+  function markDirty() {
+    dirty = true;
+    if (dirtyFlag) dirtyFlag.style.display = "inline-flex";
+  }
+  editable.forEach((el) => {
+    el.addEventListener("input", markDirty);
+    el.addEventListener("change", markDirty);
+  });
+  if (form) {
+    form.addEventListener("submit", () => {
+      dirty = false;
+      if (dirtyFlag) dirtyFlag.style.display = "none";
+    });
+  }
+  window.addEventListener("beforeunload", (e) => {
+    if (!dirty) return;
+    e.preventDefault();
+    e.returnValue = "";
+  });
 </script>
 </body>
 </html>
